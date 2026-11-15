@@ -670,27 +670,16 @@ export function LedgerDialog({ loan: loanProp, onClose, statementOnly = false, a
       // day — while the RECEIPT date below stays today (correct daily cash).
       setPayTarget(slot ? r.date : null);
       // RECEIPT-DATE RULE: a collection is dated when the money was actually
-      // received. NEVER forward-date: prefilling tomorrow's next-due was tried
-      // and reverted — it booked cash received today onto tomorrow,
-      // understating today's collections and sliding profit into the wrong
-      // day/month. Max stays today+1 and is only ever set by hand.
-      //
-      // BACKDATING AN OVERDUE ROW is the one deliberate exception, and it is
-      // not the same thing. Clicking Add on a PAST due day states "this money
-      // came in that day" — the collector reaching today's cash clicks today's
-      // row instead, which still defaults to today. The click carries the
-      // intent, so honour it rather than silently re-dating the entry to now
-      // and leaving the operator to correct it every time.
-      //
-      // Only ever moves the date BACKWARD (never past the loan date), so the
-      // failure the rule guards against — money appearing in the future —
-      // remains impossible. Allocation is unaffected: payTarget above fixes
-      // which slot funds first, and the surplus FIFOs from there regardless of
-      // the receipt date.
-      const slotDate = slot ? (r.dueDate ?? r.date) : null;
-      const backdate = slotDate && slotDate < todayISO() ? slotDate : todayISO();
-      const receiptDate = backdate < minPaymentDate ? minPaymentDate : backdate;
-      setAmount(r.pending != null ? String(r.pending) : defaultAmount()); setDate(receiptDate); setMode('CASH'); setKind('INTEREST'); setRemarks(''); setAddOpen(true);
+      // received, so the form ALWAYS defaults to today (never before the loan
+      // date) — from every entry point: the card's Pay (autoOpenAdd, which
+      // targets the oldest overdue row) and Add on any ledger row. It never
+      // takes the clicked slot's due date: an earlier exception backdated Add
+      // on an OVERDUE row to that day, so Pay on an overdue loan opened on an
+      // old date and booked today's cash into the past. NEVER forward-date
+      // either (that was tried and reverted). Another date is only ever set by
+      // hand, within min/max. Allocation is unaffected: payTarget above fixes
+      // which slot funds first, and the surplus FIFOs from there.
+      setAmount(r.pending != null ? String(r.pending) : defaultAmount()); setDate(settlementDate()); setMode('CASH'); setKind('INTEREST'); setRemarks(''); setAddOpen(true);
     }
   };
 
@@ -1236,8 +1225,9 @@ export function LedgerDialog({ loan: loanProp, onClose, statementOnly = false, a
               //   2. ENTERED after the due date — the slot had already run overdue
               //      and is only being cleared now.
               //
-              // Route 2 is needed because clearing an overdue row backdates the
-              // receipt onto that slot's own due date (see openRow). Comparing
+              // Route 2 is needed because a receipt can sit on that slot's own
+              // due date though entered later (a date picked by hand, or entries
+              // made while openRow still backdated overdue rows). Comparing
               // receipt-vs-due alone then reads paidOn == dueDate and paints a
               // green "Paid", hiding that the day was ever overdue.
               //
@@ -1578,9 +1568,11 @@ export function LedgerDialog({ loan: loanProp, onClose, statementOnly = false, a
             </div>
           </div>
 
-          {/* Date + remarks — stack on phone/tablet (iPad Air ~820px) so native
-              date controls don't squeeze Remarks; side-by-side from lg up. */}
-          <div className="grid grid-cols-1 gap-4 min-w-0 lg:grid-cols-2">
+          {/* Date + remarks — always stacked, full width. This popup is the
+              same width on every screen, so a viewport breakpoint here made the
+              date picker full width on phones/tablets but half width on desktop;
+              stacked keeps it one size everywhere. */}
+          <div className="grid grid-cols-1 gap-4 min-w-0">
             {/* Day-edit keeps every receipt's own date; only an INCREASE writes a
                 new receipt (dated today), so the date field is hidden there. */}
             {!editDay && (

@@ -352,20 +352,6 @@ export default function Dashboard() {
    *  ALL loans not just active: a closed loan's repayments sit in `collected`,
    *  so omitting its disbursal would credit the return without debiting the
    *  outlay. */
-  /** Given to Borrowers — cash handed to borrowers whose loans are still OPEN.
-   *
-   *  Settled loans are deliberately excluded: a closed account has nothing
-   *  outstanding, so showing its disbursal here read as though money were
-   *  still out with a borrower who had already repaid in full.
-   *
-   *  This is a DISPLAY figure only. `funds.disbursed` (every loan ever made,
-   *  closed included) remains the input to computeFunds and MUST stay that
-   *  way — a closed loan's repayments sit inside `collected`, so dropping its
-   *  disbursal from the cash formula would credit the money coming back
-   *  without ever debiting the money paid out, inflating Available Funds by
-   *  exactly that amount. See the note in funds.ts. */
-  const activeDisbursed = active.reduce((sum, l) => sum + cashDisbursedFor(l), 0);
-  const actualPrincipal = activeDisbursed;
   // Closed loans stay INSIDE the lifetime cash figures above — their
   // repayments sit in `collected`, so removing their disbursal would overstate
   // Available Funds by that amount (funds.ts explains the trap). They are
@@ -376,17 +362,70 @@ export default function Dashboard() {
     .filter((l) => l.status === 'CLOSED')
     .reduce((sum, l) => sum + cashDisbursedFor(l), 0);
 
-  /** Interest taken UPFRONT at disbursal, across all loans ever made.
-   *
-   *  Daily Collection deducts its interest before handing the money over: a
-   *  ₹10,00,000 loan pays out ₹9,70,000 while the borrower still owes the full
-   *  ₹10,00,000. That ₹30,000 never left the bank, which is the whole reason
-   *  "disbursed" is lower than "principal" — the single most-questioned gap on
-   *  this dashboard. Spanning ALL loans (not just active) because `disbursed`
-   *  in computeFunds does too, so the two figures describe the same set. */
-  const upfrontDeducted = d.loans.reduce(
-    (s, l) => s + Math.max(0, l.principal - (l.disbursed ?? l.principal)),
-    0,
+  /** With Borrowers card — money still out with borrowers TODAY, on every open
+   *  loan: cash handed over minus the principal paid back so far. A position,
+   *  like Investments and Available Funds, so the date filter does not apply.
+   *  "Paid back" is a loan's collections minus their interest/profit portion
+   *  (profitByCollectionId) — the SAME split as Principal Recovered and Interest
+   *  Earned, so interest received never counts as principal. Settled loans are
+   *  left out (nothing is out with them). Display only: cash figures
+   *  (computeFunds) keep using every loan ever made. */
+  const principalBackByLoan = new Map<number, number>();
+  for (const c of d.collections) {
+    principalBackByLoan.set(c.loanId, (principalBackByLoan.get(c.loanId) ?? 0) + c.amount - (profitByCollectionId.get(c.id) ?? 0));
+  }
+  const paidBackFor = (l: Loan) => Math.min(cashDisbursedFor(l), principalBackByLoan.get(l.id) ?? 0);
+  const stillOutFor = (l: Loan) => cashDisbursedFor(l) - paidBackFor(l);
+  const withBorrowers = active.reduce((sum, l) => sum + stillOutFor(l), 0);
+  /** "Your money today" line: Investments = With Borrowers + cash in hand
+   *  (raw, so an overdraft still adds up) + spent − interest earned. Exact when
+   *  every loan's repayments sit within its cash given plus its margin; the
+   *  remainder (short-paid settled loans, or money received above a loan's
+   *  total) is shown as its own term, so the line always adds up. */
+  const interestEarnedAllTime = d.collections.reduce((s, c) => s + (profitByCollectionId.get(c.id) ?? 0), 0);
+  const positionRemainder = funds.capital - (withBorrowers + funds.rawAvailable + funds.expenses - interestEarnedAllTime);
+  /** Your money now = with borrowers + cash in hand = invested + interest
+   *  earned − expenses (∓ remainder). Both forms are shown, ending on the same
+   *  figure, so the owner reads "where it is" and "how it changed". */
+  const moneyNow = withBorrowers + funds.rawAvailable;
+  /** Interest deducted UPFRONT on open daily loans: kept at disbursal, never
+   *  handed over (so it is not in With Borrowers), and it becomes Interest
+   *  Earned as those loans are repaid. Shown in the Available Funds popup as a
+   *  note — never a term in its sums, which already add up without it. */
+  const upfrontOpenLoans = active.filter((l) => l.principal - cashDisbursedFor(l) > 0);
+  const upfrontOpen = upfrontOpenLoans.reduce((s, l) => s + (l.principal - cashDisbursedFor(l)), 0);
+  // Every daily loan ever (as the earlier Available Funds popup showed): the
+  // settled ones' share is already inside Interest Earned (profit-last).
+  const upfrontSettledLoans = d.loans.filter((l) => l.status === 'CLOSED' && l.principal - cashDisbursedFor(l) > 0);
+  const upfrontSettled = upfrontSettledLoans.reduce((s, l) => s + (l.principal - cashDisbursedFor(l)), 0);
+  const upfrontAll = upfrontOpen + upfrontSettled;
+  const moneyChange = moneyNow - funds.capital;
+  const remainderRow = Math.abs(positionRemainder) >= 1 ? [positionRemainder > 0
+    ? { sign: '−' as const, label: 'Short-paid on settled loans', note: 'Settled for less than the cash given', value: positionRemainder, tone: 'text-slate-500 dark:text-slate-400' }
+    : { sign: '+' as const, label: 'Received above loan totals', note: 'Repaid more than the cash given plus interest', value: -positionRemainder, tone: 'text-slate-500 dark:text-slate-400' }] : [];
+  /** One sum, laid out as rows and a "=" total (Investments / Available Funds popups). */
+  // `inset` rows are display-only detail under the row above (indented, no
+  // sign) — never a term of the sum; the total is passed in explicitly.
+  const sumTable = (rows: { sign: '' | '+' | '−'; label: string; note: string; value: number; tone: string; inset?: boolean }[],
+    total: { label: string; value: number; tone: string }) => (
+    <div className="overflow-hidden rounded-xl border-[0.5px] border-slate-200 dark:border-white/[.07]">
+      {rows.map((r) => (
+        <div key={r.label} className={`flex items-center justify-between gap-3 border-b border-slate-100 px-3.5 py-2.5 last:border-0 dark:border-white/[.06] ${r.inset ? 'bg-slate-50/70 dark:bg-white/[.02]' : ''}`}>
+          <div className={`flex min-w-0 items-start gap-2.5 ${r.inset ? 'pl-5' : ''}`}>
+            <span className={`mt-px w-3 shrink-0 text-center font-display text-[15px] font-bold ${!r.inset && r.sign === '+' ? 'text-emerald-500' : !r.inset && r.sign === '−' ? 'text-rose-500' : 'text-transparent'}`} aria-hidden>{r.inset ? '' : (r.sign || '+')}</span>
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium text-ink">{r.label}</div>
+              <div className="text-[11.5px] text-muted">{r.note}</div>
+            </div>
+          </div>
+          <div className={`shrink-0 font-display text-[15px] font-bold tabular-nums ${r.tone}`}>{inr(r.value)}</div>
+        </div>
+      ))}
+      <div className="flex items-center justify-between gap-3 bg-slate-50 px-3.5 py-2.5 dark:bg-white/[.03]">
+        <div className="text-[13px] font-semibold text-ink">{total.label}</div>
+        <div className={`font-display text-[15px] font-bold tabular-nums ${total.tone}`}>{total.value < 0 ? `−${inr(-total.value)}` : inr(total.value)}</div>
+      </div>
+    </div>
   );
 
   /** Overdue — arrears across active loans (the shortfall owed by today), and
@@ -454,12 +493,6 @@ export default function Dashboard() {
    *  principal actually recovered. Interest is shown in its own card, so adding
    *  it here would count the same rupee twice on one screen. */
   const activeLoanIds = new Set(active.map((l) => l.id));
-  // ALL-TIME cash received, split by whether the loan is still open — the
-  // Investments popup starts from the Given to Borrowers card (open loans) and
-  // needs these two to add back to the capital. settledSurplus = what settled
-  // loans returned above the cash given out (their realised margin).
-  const collectedOpenAllTime = d.collections.reduce((s, c) => s + (activeLoanIds.has(c.loanId) ? c.amount : 0), 0);
-  const settledSurplus = (funds.collected - collectedOpenAllTime) - closedDisbursed;
   const collectionsInPeriodActive = collectionsInPeriod.filter((c) => activeLoanIds.has(c.loanId));
   const periodCollActive = collectionsInPeriodActive.reduce((s, c) => s + c.amount, 0);
   const interestCollectedActive = collectionsInPeriodActive
@@ -493,15 +526,24 @@ export default function Dashboard() {
   // below and the two funds dialogs). They no longer navigate: no page shows
   // exactly these figures — the pages use a different period or basis — so
   // the reader arrived at a number that did not match the card.
-  const kpis = [
+  // Two rows, read top to bottom. POSITION (where the money is today — the
+  // date filter does not apply; With Borrowers + cash in hand + spent − earned
+  // adds back to Investments, shown under the row heading) and PERIOD (what
+  // happened in the selected period).
+  const positionKpis = [
     // Investor capital leads: it is the funding the whole book sits on.
     { icon: Landmark, tint: 'bg-violet-50 dark:bg-violet-500/15', iconColor: 'text-violet-600 dark:text-violet-400', label: 'Investments', value: inr(investorCapital),
-      // Shows the SAME figure as the Borrower Lent card — the plain total lent
-      // to customers, nothing derived. It previously showed cash-still-deployed
-      // (disbursed − collected), which is a different, smaller number and made
-      // the two cards look contradictory for no benefit to the reader.
-      hint: investorCapital > 0 ? `${inr(actualPrincipal)} out with open loans` : 'No investor capital', trend: null as KpiTrend | null,
+      // No lending figure here: it used to show the all-time cash out with open
+      // loans, which runs above the capital once repayments are lent again and
+      // read as "lent more than was invested". The popup reconciles the two.
+      hint: investorCapital > 0 ? 'Capital put in by investors' : 'No investor capital', trend: null as KpiTrend | null,
       onClick: () => setFundsDialog('investments'), actionLabel: `Investor capital ${inr(investorCapital)} — see the breakdown` },
+    // WITH BORROWERS — money out with borrowers today: cash given on open loans
+    // minus principal paid back. Not "cash given": that counts repaid money
+    // again once it is re-lent, so it ran above Investments.
+    { icon: Banknote, tint: 'bg-blue-50 dark:bg-blue-500/15', iconColor: 'text-blue-600 dark:text-blue-400', label: 'With Borrowers', value: inr(withBorrowers),
+      hint: `${active.length} open loan${active.length === 1 ? '' : 's'} · after repayments`, trend: null,
+      onClick: () => setKpiDetail('given'), actionLabel: `With borrowers today: ${inr(withBorrowers)} — see the breakdown` },
     // Available to lend: capital − lent out + net profit (interest − expenses).
     { icon: PiggyBank, tint: 'bg-teal-50 dark:bg-teal-500/15', iconColor: 'text-teal-600 dark:text-teal-400', label: 'Available Funds', value: inr(funds.available),
       // Breakdown uses the SAME terms computeFunds adds up (capital + collected
@@ -509,29 +551,28 @@ export default function Dashboard() {
       // `capital − outstanding + profit`, which matched only while collections
       // ≤ disbursals: `outstanding` floors at 0, so once a book is repaid past
       // its disbursals the hint under-reported the very figure above it.
-      hint: investorCapital > 0
-        ? `${inr(investorCapital)} capital + ${inr(funds.collected)} collected − ${inr(funds.disbursed)} lent${funds.expenses > 0 ? ` − ${inr(funds.expenses)} expenses` : ''}`
-        : 'No investor capital',
+      // Now the "Your money today" sum (invested − with borrowers − spent +
+      // earned), not the cash-flow form (capital + collected − lent − spent):
+      // its gross "lent" total ran above the capital and read as an error.
+      // Same value either way; computeFunds still produces the figure.
+      // Exact rupees (the note truncates; hover shows it whole) — a rounded
+      // ₹1.53 Cr − ₹1.51 Cr would not subtract to the card's figure.
+      hint: investorCapital <= 0 ? 'No investor capital'
+        : funds.rawAvailable < 0 ? `Overdrawn by ${inr(-funds.rawAvailable)} — shown as ₹0`
+          : `${inr(moneyNow)} your money now − ${inr(withBorrowers)} with borrowers`,
+      hintTitle: investorCapital > 0
+        ? `${inr(moneyNow)} your money now (${inr(investorCapital)} invested + ${inr(interestEarnedAllTime)} earned − ${inr(funds.expenses)} spent${Math.abs(positionRemainder) >= 1
+          ? (positionRemainder > 0 ? ` − ${inr(positionRemainder)} short-paid on settled loans` : ` + ${inr(-positionRemainder)} received above loan totals`) : ''}) − ${inr(withBorrowers)} with borrowers`
+        : undefined,
       trend: null,
       onClick: () => setFundsDialog('available'), actionLabel: `Available funds ${inr(funds.available)} — see how it is calculated` },
-    // BORROWER LENT — face value of the active book: what borrowers OWE.
-    // Distinct from the Investments card's "lent out", which is cash still
-    // deployed; this one does not shrink as borrowers repay.
-    { icon: Banknote, tint: 'bg-blue-50 dark:bg-blue-500/15', iconColor: 'text-blue-600 dark:text-blue-400', label: 'Given to Borrowers', value: inr(actualPrincipal),
-      hint: closedCount > 0
-        ? `Cash out with open loans · ${closedCount} settled loan${closedCount === 1 ? '' : 's'} excluded`
-        : 'Cash handed over, all loans to date', trend: null,
-      onClick: () => setKpiDetail('given'), actionLabel: `Given to borrowers ${inr(actualPrincipal)} — see the breakdown` },
-    { icon: Wallet, tint: 'bg-indigo-50 dark:bg-indigo-500/15', iconColor: 'text-indigo-600 dark:text-indigo-400', label: 'Total Outstanding', value: inr(totalOutstanding),
-      hint: 'Principal + accrued interest', trend: null,
-      onClick: () => setKpiDetail('outstanding'), actionLabel: `Total outstanding ${inr(totalOutstanding)} — see the breakdown` },
-    // COLLECTION RECEIVABLE — every rupee of principal still to be collected on
-    // collection-type loans, arrears included. Sits immediately before the
+    // TO COLLECT (formerly Collection Receivable) — every rupee of principal
+    // still to be collected, arrears included. Sits immediately before the
     // overdue card because it is the whole of which that is the late part.
-    { icon: HandCoins, tint: 'bg-cyan-50 dark:bg-cyan-500/15', iconColor: 'text-cyan-600 dark:text-cyan-400', label: 'Collection Receivable', value: inr(collectionReceivable),
+    { icon: HandCoins, tint: 'bg-cyan-50 dark:bg-cyan-500/15', iconColor: 'text-cyan-600 dark:text-cyan-400', label: 'To Collect', value: inr(collectionReceivable),
       hint: `${collectionReceivableCount} loan${collectionReceivableCount === 1 ? '' : 's'} · incl. ${inr(collectionOverdue)} overdue`,
       trend: null,
-      onClick: () => setKpiDetail('receivable'), actionLabel: `Collection receivable ${inr(collectionReceivable)} — see the breakdown` },
+      onClick: () => setKpiDetail('receivable'), actionLabel: `To collect ${inr(collectionReceivable)} — see the breakdown` },
     // Collection Overdue was a card here. Removed: it is a SUBSET of Collection
     // Receivable above (which states the overdue portion in its own hint), so
     // showing both invited adding them together and double-counting the arrears.
@@ -541,6 +582,8 @@ export default function Dashboard() {
     { icon: Percent, tint: 'bg-orange-50 dark:bg-orange-500/15', iconColor: 'text-orange-600 dark:text-orange-400', label: 'Interest Overdue', value: inr(interestOverdue),
       hint: `${interestOverdueCount} loan${interestOverdueCount === 1 ? '' : 's'} · interest unpaid`, trend: null,
       onClick: () => setKpiDetail('interestOverdue'), actionLabel: `Interest overdue ${inr(interestOverdue)} — see the loans in arrears` },
+  ];
+  const periodKpis = [
     // PRINCIPAL RECOVERED — cash in, MINUS its interest portion. Interest has
     // its own card, so counting it here too would show the same rupee twice.
     { icon: IndianRupee, tint: 'bg-emerald-50 dark:bg-emerald-500/15', iconColor: 'text-emerald-600 dark:text-emerald-400', label: 'Principal Recovered', value: inr(actualCollection),
@@ -553,6 +596,8 @@ export default function Dashboard() {
     { icon: Percent, tint: 'bg-amber-50 dark:bg-amber-500/15', iconColor: 'text-amber-600 dark:text-amber-400', label: 'Interest Earned', value: inr(interestCollected),
       hint: `${periodLabel} · before expenses`, trend: null,
       onClick: () => setKpiDetail('interestEarned'), actionLabel: `Interest earned ${inr(interestCollected)} — see which loans earned it` },
+    { icon: Receipt, tint: 'bg-rose-50 dark:bg-rose-500/15', iconColor: 'text-rose-600 dark:text-rose-400', label: 'Expenses', value: inr(periodExp), hint: periodLabel, trend: periodIsDefault && periodMode === 'month' ? trendOf(monthExp, lastExp) : null,
+      onClick: () => setKpiDetail('expenses'), actionLabel: `Expenses ${inr(periodExp)} — see the breakdown` },
     // NET profit — interest earned in the period LESS the expenses paid in it.
     // Can be negative in a month with heavy costs; shown as-is (never clamped),
     // because hiding a loss would misreport the business.
@@ -564,8 +609,6 @@ export default function Dashboard() {
       // landing there showed a different number from this card.
       onClick: () => setKpiDetail('profit'),
       actionLabel: `Profit ${inr(netPeriodProfit)} — see which loans earned it and what it was spent on` },
-    { icon: Receipt, tint: 'bg-rose-50 dark:bg-rose-500/15', iconColor: 'text-rose-600 dark:text-rose-400', label: 'Expenses', value: inr(periodExp), hint: periodLabel, trend: periodIsDefault && periodMode === 'month' ? trendOf(monthExp, lastExp) : null,
-      onClick: () => setKpiDetail('expenses'), actionLabel: `Expenses ${inr(periodExp)} — see the breakdown` },
   ];
 
   // ── Section 2a — Loan Performance: money OUT (disbursed) vs money IN
@@ -779,33 +822,26 @@ export default function Dashboard() {
   const kpiDetailProps = ((): KpiDetailProps | null => {
     switch (kpiDetail) {
       case 'given': {
-        const rows = active.map((l) => ({ l, cash: cashDisbursedFor(l) })).sort((a, b) => b.cash - a.cash);
-        const face = sumOf(active, (l) => l.principal);
-        const upfront = face - actualPrincipal;
-        const lines: BreakdownLine[] = [
-          { op: 'add', label: 'Loan amount', note: `Principal of ${plural(active.length, 'open loan')}`, value: face },
-        ];
-        if (upfront !== 0) {
-          lines.push(upfront > 0
-            ? { op: 'sub', label: 'Interest deducted upfront', note: 'Kept at disbursal on daily loans — this cash never left the business', value: upfront }
-            : { op: 'add', label: 'Paid out above the loan amount', value: -upfront });
-        }
+        // Exactly the loans the card counts: every open loan, as of today. Per
+        // loan only — no gross "cash given" total, which counts repaid money
+        // again once it is re-lent and reads as more than was invested.
+        const rows = active
+          .map((l) => ({ l, back: paidBackFor(l), out: stillOutFor(l) }))
+          .sort((a, b) => b.out - a.out);
         return {
-          title: 'Given to Borrowers',
-          subtitle: 'Cash handed to borrowers whose loans are still open',
+          title: 'With Borrowers',
+          subtitle: 'Money out with borrowers today, on every open loan, after what they have paid back',
           icon: Banknote, accent: 'blue',
-          headline: { label: 'Cash out with open loans', value: actualPrincipal, caption: asOf, aside: plural(active.length, 'open loan') },
-          lines: active.length ? lines : undefined,
-          linesTotal: { label: 'Given to Borrowers', value: actualPrincipal },
-          segments: { title: 'By loan type', items: byLoanType(rows.map((r) => ({ loan: r.l, value: r.cash }))), total: actualPrincipal },
+          headline: { label: 'Still with borrowers', value: withBorrowers, caption: asOf, aside: plural(active.length, 'open loan') },
+          segments: { title: 'By loan type', items: byLoanType(rows.map((r) => ({ loan: r.l, value: r.out }))), total: withBorrowers },
           lists: [{
             title: 'Open loans', rowHeader: 'Loan',
-            columns: [{ label: 'Loan amount' }, { label: 'Upfront' }, { label: 'Cash given' }],
-            rows: rows.map(({ l, cash }): BreakdownRow => ({
+            columns: [{ label: 'Paid back' }, { label: 'Still out' }],
+            rows: rows.map(({ l, back, out }): BreakdownRow => ({
               ...loanRow(l, `since ${fmtDate(l.loanDate)}`),
-              cells: [l.principal, l.principal === cash ? null : l.principal - cash, cash],
+              cells: [back > 0 ? back : null, out],
             })),
-            total: actualPrincipal,
+            total: withBorrowers,
             totalLabel: `Total · ${plural(active.length, 'open loan')}`,
             emptyText: 'No open loans right now.',
             searchPlaceholder: 'Loan no., customer or type',
@@ -836,7 +872,7 @@ export default function Dashboard() {
           icon: Wallet, accent: 'indigo',
           headline: { label: 'Total outstanding', value: totalOutstanding, caption: `${asOf} · principal plus unpaid interest`, aside: plural(active.length, 'open loan') },
           lines: active.length ? [
-            { op: 'add', label: 'Collection Receivable', note: 'Principal and instalment balance still to collect — same as its card', value: collectionReceivable },
+            { op: 'add', label: 'To Collect', note: 'Principal and instalment balance still to collect — same as its card', value: collectionReceivable },
             { op: 'add', label: 'Interest Overdue', note: 'Accrued, unpaid interest on interest-only loans — same as its card', value: interestOverdue },
           ] : undefined,
           linesTotal: { label: 'Total Outstanding', value: totalOutstanding },
@@ -879,12 +915,12 @@ export default function Dashboard() {
           lines.push({ op: 'add', label: 'Interest-only loans', note: `${plural(io.length, 'loan')} · principal comes back in one payment at settlement`, value: sumOf(io, (r) => r.receivable) });
         }
         return {
-          title: 'Collection Receivable',
+          title: 'To Collect',
           subtitle: 'Principal still to be collected on every open loan',
           icon: HandCoins, accent: 'cyan',
-          headline: { label: 'Collection receivable', value: collectionReceivable, caption: asOf, aside: plural(collectionReceivableCount, 'open loan') },
+          headline: { label: 'Still to collect', value: collectionReceivable, caption: asOf, aside: plural(collectionReceivableCount, 'open loan') },
           lines: lines.length ? lines : undefined,
-          linesTotal: { label: 'Collection Receivable', value: collectionReceivable },
+          linesTotal: { label: 'To Collect', value: collectionReceivable },
           segments: { title: 'By loan type', items: byLoanType(rows.map((r) => ({ loan: r.l, value: r.receivable }))), total: collectionReceivable },
           lists: [{
             title: 'Open loans', rowHeader: 'Loan',
@@ -1096,7 +1132,6 @@ export default function Dashboard() {
   const loanPerfView = loanPerf;
   const cashFlowView = cashFlow;
   const overdueView = overdueRows;
-  const kpisView = kpis;
   const efficiencyView = efficiency;
 
   // Search filter for the Overdue Loans list (customer / loan id / risk / type).
@@ -1137,15 +1172,35 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* SECTION 1 — Portfolio Summary (5 KPI cards) */}
-        {/* 7 cards in ONE row from xl up. Tighter gap at that breakpoint so
-            seven cards fit without the values wrapping. */}
-        {/* 10 cards in a clean 5 x 2 at xl. Seven-across truncated the rupee
-            figures, so the strip steps 2 → 3 → 5; each breakpoint divides the
-            count evenly, which keeps the rows balanced rather than ragged. */}
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-5 xl:gap-3 [&>*]:min-w-0">
-          {kpisView.map((k) => <KpiCard key={k.label} {...k} />)}
-        </div>
+        {/* SECTION 1 — the KPI strip in two labelled rows. Row 1 is where the
+            money is today (the date filter does not apply); its heading line
+            shows how those cards add back to Investments. Row 2 is what
+            happened in the selected period. */}
+        <section aria-labelledby="kpi-position-title" className="space-y-2.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <h2 id="kpi-position-title" className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted">Your money today</h2>
+            {investorCapital > 0 && (
+              <p className="text-[11.5px] tabular-nums text-muted">
+                {`${inr(investorCapital)} invested + ${inr(interestEarnedAllTime)} earned − ${inr(funds.expenses)} spent`}
+                {Math.abs(positionRemainder) >= 1 && (positionRemainder > 0
+                  ? ` − ${inr(positionRemainder)} short-paid on settled loans`
+                  : ` + ${inr(-positionRemainder)} received above loan totals`)}
+                {' = '}<span className="font-semibold text-ink">{inr(moneyNow)} now</span>
+                {`: ${inr(withBorrowers)} with borrowers`}
+                {funds.rawAvailable >= 0 ? ` + ${inr(funds.rawAvailable)} cash in hand` : ` − ${inr(-funds.rawAvailable)} overdrawn`}
+              </p>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-5 xl:gap-3 [&>*]:min-w-0">
+            {positionKpis.map((k) => <KpiCard key={k.label} {...k} />)}
+          </div>
+        </section>
+        <section aria-labelledby="kpi-period-title" className="space-y-2.5">
+          <h2 id="kpi-period-title" className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted">What happened · {periodLabel}</h2>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4 xl:gap-3 [&>*]:min-w-0">
+            {periodKpis.map((k) => <KpiCard key={k.label} {...k} />)}
+          </div>
+        </section>
 
         {/* SECTION 2 — Business Performance (2 columns: Cash Flow left, Loan Performance right) */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -1526,71 +1581,57 @@ export default function Dashboard() {
         open={fundsDialog === 'investments'}
         onClose={() => setFundsDialog(null)}
         title="Investor Capital"
-        subtitle="What was raised, and where every rupee of it is now"
+        subtitle="What was invested, where your money is now, and how it changed"
         footer={<Button onClick={() => setFundsDialog(null)}>Close</Button>}
       >
+        {/* Two sums ending on the same "Your money now": where it is (with
+            borrowers + cash in hand) and how it changed (invested + earned −
+            spent). No gross "given"/"lent" total — it ran above the capital
+            once repayments were lent again. RAW cash, so an overdraft adds up. */}
         <div className="space-y-4">
           <div className="rounded-xl border-[0.5px] border-violet-200 bg-violet-50 px-4 py-3.5 dark:border-violet-500/25 dark:bg-violet-500/[.07]">
-            <div className="text-[11px] font-bold uppercase tracking-wide text-violet-700 dark:text-violet-300">Total raised</div>
+            <div className="text-[11px] font-bold uppercase tracking-wide text-violet-700 dark:text-violet-300">Total invested</div>
             <div className="font-display text-2xl font-bold tabular-nums text-ink">{inr(funds.capital)}</div>
             <div className="mt-0.5 text-[12px] text-muted">Across all active investments</div>
           </div>
 
           <div>
-            <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-muted">Where it is now</div>
-            <div className="overflow-hidden rounded-xl border-[0.5px] border-slate-200 dark:border-white/[.07]">
-              {[
-                // Built FROM the two cards beside it, so nothing here can read
-                // as a rival figure. It used to show "With borrowers — given to
-                // borrowers, minus what they have repaid" (all loans, net of
-                // repayments): a third number next to the Given to Borrowers
-                // card, under the same words. Now that card's own figure leads,
-                // and the repayments are their own rows.
-                //   capital = cash + given(open) − repaid(open) − surplus(settled) + expenses
-                // which is computeFunds rearranged (disbursed and collected
-                // each split into open + settled loans), so it adds back exactly.
-                // RAW cash, not the card's ₹0 floor, so an overdraft still adds up.
-                { sign: '', label: 'Cash in hand',
-                  note: funds.rawAvailable < 0 ? 'Overdrawn — the Available Funds card shows ₹0' : 'Same as the Available Funds card',
-                  value: funds.rawAvailable, tone: 'text-teal-600 dark:text-teal-400' },
-                { sign: '+', label: 'Given to borrowers', note: 'Open loans — same as the Given to Borrowers card',
-                  value: actualPrincipal, tone: 'text-indigo-600 dark:text-indigo-400' },
-                { sign: '−', label: 'Already repaid on open loans', note: 'Principal and interest received on them so far',
-                  value: collectedOpenAllTime, tone: 'text-emerald-600 dark:text-emerald-400' },
-                ...(settledSurplus !== 0 ? [{
-                  sign: settledSurplus > 0 ? '−' : '+',
-                  label: settledSurplus > 0 ? 'Earned on settled loans' : 'Short-paid on settled loans',
-                  note: settledSurplus > 0
-                    ? 'Repaid above the cash given out — profit already inside cash in hand'
-                    : 'Repaid less than the cash given out',
-                  value: Math.abs(settledSurplus), tone: 'text-emerald-600 dark:text-emerald-400',
-                }] : []),
-                { sign: '+', label: 'Spent on expenses', note: 'Running costs and investor payouts',
-                  value: funds.expenses, tone: 'text-rose-600 dark:text-rose-400' },
-              ].map((r) => (
-                <div key={r.label} className="flex items-center justify-between gap-3 border-b border-slate-100 px-3.5 py-2.5 last:border-0 dark:border-white/[.06]">
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    <span className={`mt-px w-3 shrink-0 text-center font-display text-[15px] font-bold ${r.sign === '+' ? 'text-emerald-500' : r.sign === '−' ? 'text-rose-500' : 'text-transparent'}`} aria-hidden>{r.sign || '+'}</span>
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-medium text-ink">{r.label}</div>
-                      <div className="text-[11.5px] text-muted">{r.note}</div>
-                    </div>
-                  </div>
-                  <div className={`shrink-0 font-display text-[15px] font-bold tabular-nums ${r.tone}`}>{r.value < 0 ? `−${inr(-r.value)}` : inr(r.value)}</div>
-                </div>
-              ))}
-              <div className="flex items-center justify-between gap-3 bg-slate-50 px-3.5 py-2.5 dark:bg-white/[.03]">
-                <div className="text-[13px] font-semibold text-ink">= Total raised</div>
-                <div className="font-display text-[15px] font-bold tabular-nums text-violet-600 dark:text-violet-400">
-                  {inr(funds.rawAvailable + actualPrincipal - collectedOpenAllTime - settledSurplus + funds.expenses)}
-                </div>
-              </div>
-            </div>
-            <p className="mt-2 text-[11.5px] leading-relaxed text-muted">
-              Every rupee raised is accounted for above. Profit earned
-              ({inr(funds.netProfit)}) is already inside it — mostly in cash in hand.
-            </p>
+            <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-muted">Where your money is now</div>
+            {sumTable([
+              { sign: '', label: 'With borrowers', note: 'Out on open loans after repayments — same as the With Borrowers card',
+                value: withBorrowers, tone: 'text-indigo-600 dark:text-indigo-400' },
+              funds.rawAvailable >= 0
+                ? { sign: '+', label: 'Cash in hand', note: 'Same as the Available Funds card',
+                  value: funds.rawAvailable, tone: 'text-teal-600 dark:text-teal-400' }
+                : { sign: '−', label: 'Overdrawn', note: 'Cash in hand is below zero — the Available Funds card shows ₹0',
+                  value: -funds.rawAvailable, tone: 'text-rose-600 dark:text-rose-400' },
+            ], { label: '= Your money now', value: moneyNow, tone: 'text-violet-600 dark:text-violet-400' })}
           </div>
+
+          <div>
+            <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-muted">How it changed since invested</div>
+            {sumTable([
+              { sign: '', label: 'Invested', note: 'Capital put in by investors',
+                value: funds.capital, tone: 'text-violet-600 dark:text-violet-400' },
+              { sign: '+', label: 'Interest earned', note: 'Received from borrowers so far, all time',
+                value: interestEarnedAllTime, tone: 'text-amber-600 dark:text-amber-400' },
+              { sign: '−', label: 'Expenses paid', note: 'Running costs and investor payouts, all time',
+                value: funds.expenses, tone: 'text-rose-600 dark:text-rose-400' },
+              ...remainderRow,
+            ], { label: '= Your money now', value: funds.capital + interestEarnedAllTime - funds.expenses - positionRemainder, tone: 'text-violet-600 dark:text-violet-400' })}
+          </div>
+
+          {/* States the actual terms (they sum to the change exactly) rather
+              than guessing which one caused it. */}
+          <p className="text-[12px] leading-relaxed text-muted">
+            {Math.abs(moneyChange) < 1
+              ? 'Your money now is exactly what was invested.'
+              : <>You have <span className="font-semibold text-ink">{inr(Math.abs(moneyChange))} {moneyChange < 0 ? 'less' : 'more'}</span> than
+                invested: {inr(interestEarnedAllTime)} interest earned − {inr(funds.expenses)} expenses
+                {Math.abs(positionRemainder) >= 1 && (positionRemainder > 0
+                  ? ` − ${inr(positionRemainder)} short-paid on settled loans`
+                  : ` + ${inr(-positionRemainder)} received above loan totals`)}.</>}
+          </p>
         </div>
       </Dialog>
 
@@ -1604,9 +1645,15 @@ export default function Dashboard() {
         open={fundsDialog === 'available'}
         onClose={() => setFundsDialog(null)}
         title="Available Funds"
-        subtitle="Cash you can lend right now, and how it is calculated"
+        subtitle="Cash you can lend right now"
         footer={<Button onClick={() => setFundsDialog(null)}>Close</Button>}
       >
+        {/* ONE sum, straight down to the card's figure: invested + earned −
+            spent − with borrowers. The same value computeFunds produces
+            (capital + collected − disbursed − expenses), which still drives the
+            card; no gross "lent" total. Upfront deduction is an inset
+            information row, not a term — it was never handed over, so it is
+            not inside the cash. */}
         <div className="space-y-4">
           <div className="rounded-xl border-[0.5px] border-teal-200 bg-teal-50 px-4 py-3.5 dark:border-teal-500/25 dark:bg-teal-500/[.07]">
             <div className="text-[11px] font-bold uppercase tracking-wide text-teal-700 dark:text-teal-300">Cash available to lend</div>
@@ -1618,98 +1665,24 @@ export default function Dashboard() {
 
           <div>
             <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-muted">How it adds up</div>
-            <div className="overflow-hidden rounded-xl border-[0.5px] border-slate-200 dark:border-white/[.07]">
-              {[
-                { sign: '', label: 'Investment', note: 'Capital put in by investors',
-                  value: funds.capital, tone: 'text-violet-600 dark:text-violet-400' },
-                // ALL loans ever made, closed included — the cash formula
-                // requires it (their repayments are in "Total repaid" below).
-                // The dashboard card deliberately shows only OPEN loans, so
-                // this no longer claims to be "the same figure": that claim
-                // would be false by the settled amount.
-                { sign: '−', label: 'Given to borrowers', note: 'Every loan ever funded, settled ones included',
-                  value: funds.disbursed, tone: 'text-indigo-600 dark:text-indigo-400' },
-                // Its OWN row, not a footnote on the row above. This is real
-                // money the business kept at disbursal, and burying it in a
-                // subtitle made the gap against the Borrower Lent card look
-                // like an error. Shown as retained cash, NOT folded into
-                // profit — profit recognition is left exactly as it was, so no
-                // figure is deducted or credited twice.
-                // Display-only (sign ''), so it changes no total: the settled
-                // loan's disbursal is already inside the row above and MUST
-                // stay there — its repayments are inside "Total repaid", so
-                // removing it would overstate available cash. Naming it here
-                // answers "why is a closed loan still in these figures?".
-                // Ties this row to the Given to Borrowers card: open + settled
-                // = every loan ever funded, so the three figures reconcile.
-                ...(closedDisbursed > 0 ? [{
-                  sign: '', label: 'of which still open',
-                  note: 'Same as the Given to Borrowers card',
-                  value: actualPrincipal, tone: 'text-indigo-600 dark:text-indigo-400',
-                  inset: true,
-                }] : []),
-                ...(closedDisbursed > 0 ? [{
-                  sign: '', label: 'of which already settled',
-                  note: `${closedCount} closed loan${closedCount === 1 ? '' : 's'} — fully repaid; excluded from the card, kept here because the cash did move`,
-                  value: closedDisbursed, tone: 'text-slate-500 dark:text-slate-400',
-                  inset: true,
-                }] : []),
-                ...(upfrontDeducted > 0 ? [{
-                  sign: '', label: 'of which deducted upfront',
-                  note: 'Interest kept from daily collection loans — you never paid this out',
-                  value: upfrontDeducted, tone: 'text-amber-600 dark:text-amber-400',
-                  inset: true,
-                }] : []),
-                // ONE definition of "repaid": ALL cash received, principal and
-                // interest together. Splitting it (principal here, interest on
-                // the Profit row) gave the word two values across the two
-                // popups — ₹26.6 L here vs ₹31.9 L in the Investments popup —
-                // so neither could be reconciled against the other.
-                { sign: '+', label: 'Total repaid by borrowers', note: 'All cash received back — principal and interest together',
-                  value: funds.collected, tone: 'text-emerald-600 dark:text-emerald-400' },
-                // Split the row above so both figures the dashboard shows are
-                // visible here: principal ties to the Principal Recovered card,
-                // interest to the Interest Earned card. Display-only (sign '')
-                // because both are already inside the total above.
-                // ALL-TIME, every loan. It used to say "Matches the Principal
-                // Recovered card", which is true only when that card's period
-                // covers everything and no loan is settled — normally it isn't.
-                { sign: '', label: 'of which principal', note: 'All time, every loan — the Principal Recovered card shows only the selected period',
-                  value: Math.max(0, funds.collected - funds.interestEarned),
-                  tone: 'text-emerald-600 dark:text-emerald-400', inset: true },
-                // Interest is INSIDE the row above, so this row is display-only
-                // (sign '') — adding it again would double-count the earnings.
-                { sign: '', label: 'of which interest', note: 'All time, every loan — the Interest Earned card shows only the selected period',
-                  value: funds.interestEarned, tone: 'text-amber-600 dark:text-amber-400', inset: true },
-                { sign: '−', label: 'Expenses', note: 'Running costs and investor payouts',
-                  value: funds.expenses, tone: 'text-rose-600 dark:text-rose-400' },
-              ].map((r) => (
-                <div key={r.label} className={`flex items-center justify-between gap-3 border-b border-slate-100 px-3.5 py-2.5 last:border-0 dark:border-white/[.06] ${'inset' in r && r.inset ? 'bg-slate-50/70 dark:bg-white/[.02]' : ''}`}>
-                  <div className={`flex min-w-0 items-start gap-2.5 ${'inset' in r && r.inset ? 'pl-5' : ''}`}>
-                    <span className={`mt-px w-3 shrink-0 text-center font-display text-[15px] font-bold ${r.sign === '+' ? 'text-emerald-500' : r.sign === '−' ? 'text-rose-500' : 'text-transparent'}`}>{r.sign || '+'}</span>
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-medium text-ink">{r.label}</div>
-                      <div className="text-[11.5px] text-muted">{r.note}</div>
-                    </div>
-                  </div>
-                  <div className={`shrink-0 font-display text-[15px] font-bold tabular-nums ${r.tone}`}>{inr(r.value)}</div>
-                </div>
-              ))}
-              <div className="flex items-center justify-between gap-3 bg-slate-50 px-3.5 py-2.5 dark:bg-white/[.03]">
-                <div className="text-[13px] font-semibold text-ink">= Available Funds</div>
-                <div className="font-display text-[15px] font-bold tabular-nums text-teal-600 dark:text-teal-400">{inr(funds.available)}</div>
-              </div>
-            </div>
+            {sumTable([
+              { sign: '', label: 'Invested', note: 'Capital put in by investors',
+                value: funds.capital, tone: 'text-violet-600 dark:text-violet-400' },
+              { sign: '+', label: 'Interest earned', note: 'Received from borrowers so far, all time',
+                value: interestEarnedAllTime, tone: 'text-amber-600 dark:text-amber-400' },
+              { sign: '−', label: 'Expenses paid', note: 'Running costs and investor payouts, all time',
+                value: funds.expenses, tone: 'text-rose-600 dark:text-rose-400' },
+              ...remainderRow,
+              { sign: '−', label: 'With borrowers', note: 'Out on open loans after repayments — same as the With Borrowers card',
+                value: withBorrowers, tone: 'text-indigo-600 dark:text-indigo-400' },
+              ...(upfrontAll > 0 ? [{
+                sign: '' as const, inset: true, label: 'Interest deducted upfront',
+                note: `Kept from daily collection loans — you never paid this out: ${inr(upfrontOpen)} on ${upfrontOpenLoans.length} open loan${upfrontOpenLoans.length === 1 ? '' : 's'} (repaid in their instalments)${upfrontSettled > 0
+                  ? ` + ${inr(upfrontSettled)} on ${upfrontSettledLoans.length} settled loan${upfrontSettledLoans.length === 1 ? '' : 's'} (counted in Interest earned as those loans were repaid)` : ''}. For information — not added.`,
+                value: upfrontAll, tone: 'text-amber-600 dark:text-amber-400',
+              }] : []),
+            ], { label: funds.rawAvailable < 0 ? '= Overdrawn (card shows ₹0)' : '= Cash available', value: funds.rawAvailable, tone: 'text-teal-600 dark:text-teal-400' })}
           </div>
-
-          {/* One note only. The rows above now carry their own explanation,
-              so this keeps just the fact that genuinely surprises people. */}
-          <p className="rounded-xl border-[0.5px] border-slate-200 bg-slate-50 px-3.5 py-3 text-[11.5px] leading-relaxed text-muted dark:border-white/[.06] dark:bg-white/[.02]">
-            <span className="font-medium text-ink">Profit is already inside this figure.</span>{' '}
-            Interest arrived as cash, so it is counted in the rows above — never add it on top.
-            Expenses are subtracted once, here; they also reduce the Profit card, but the two are
-            separate views of the same spend and are never added together.
-          </p>
         </div>
       </Dialog>
 

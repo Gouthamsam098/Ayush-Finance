@@ -215,7 +215,12 @@ export function ReportCollectionDialog({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Input label="Amount collected *" type="number" value={amount} onChange={(e) => setAmount(e.target.value)} />
           <Select label="Mode" value={mode} onChange={(e) => setMode(e.target.value as PayMode)} options={MODES.map((m) => ({ value: m, label: m }))} />
-          <Input label="Receipt date *" type="date" value={date} onChange={(e) => setDate(e.target.value)} className="sm:col-span-2 sm:max-w-xs" />
+          {/* Full row, full width — the same size as the date field in the
+              staff Add collection popup. (col-span must sit on the grid cell:
+              Input applies className to the <input>, so it never spanned.) */}
+          <div className="sm:col-span-2">
+            <Input label="Receipt date *" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
         </div>
 
         <AnimatePresence mode="wait">

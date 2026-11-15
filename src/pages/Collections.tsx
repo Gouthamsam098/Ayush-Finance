@@ -3,7 +3,7 @@ import { Navigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import type { RootState } from '@/store';
 import { config } from '@/lib/config';
-import { useData, LOAN_LABELS, isDailyLoan, isMonthlyLike, isInterestOnly, behavesInterestOnly, isEmiLoan, type LoanType, type Loan } from '@/mock/DataContext';
+import { useData, LOAN_LABELS, isDailyLoan, isMonthlyLike, isInterestOnly, behavesInterestOnly, isEmiLoan, elapsedDaysSinceLoan, type LoanType, type Loan } from '@/mock/DataContext';
 import { CollectionsAgentView } from '@/features/recovery/CollectionsAgentView';
 import { RecoveryQueuePanel } from '@/features/recovery/components/RecoveryQueuePanel';
 import { RecoveryPtpPanel } from '@/features/recovery/components/RecoveryPtpPanel';
@@ -481,6 +481,16 @@ function CollectionCard({
     ? paidDaysFor(loan, collected)
     : d.collections.filter((c) => c.loanId === loan.id).length;
   const total = totalDaysFor(loan);
+  // Days COMPLETED since the loan date — schedule days fallen due by today
+  // (the first is the day after the loan date), the same count as the
+  // ledger's Collection Progress. Calendar, NOT payments: the expanded bar
+  // below shows days paid. Daily Interest has no fixed term, so no total.
+  // Open loans only: a settled loan's calendar count would be misleading.
+  const daysDone = Math.max(0, elapsedDaysSinceLoan(loan.loanDate) - 1);
+  const daysLabel = loan.status !== 'ACTIVE' ? null
+    : loan.type === 'DAILY_COLLECTION' ? `${Math.min(daysDone, total)}/${total} days`
+      : loan.type === 'DAILY_INTEREST' ? `${daysDone} day${daysDone === 1 ? '' : 's'}`
+        : null;
   const per = loan.type === 'FLEXIBLE' ? '' : isDailyLoan(loan.type) || loan.type === 'DAILY_INTEREST' ? '/day' : '/mo';
   const showPayNow = canCollect && loan.status === 'ACTIVE' && !!nd;
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -574,6 +584,15 @@ function CollectionCard({
                 </>
               ) : (
                 <span className="text-muted">Fully collected</span>
+              )}
+              {daysLabel && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-ink/[.06] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-muted"
+                  title="Days completed since the loan date (calendar days, not payments)"
+                >
+                  <CalendarClock size={11} className="shrink-0" aria-hidden />
+                  {daysLabel}
+                </span>
               )}
             </div>
             {!detailsOpen && (

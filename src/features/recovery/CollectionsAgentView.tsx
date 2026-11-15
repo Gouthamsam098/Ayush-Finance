@@ -26,7 +26,11 @@ import { LedgerDialog } from '@/components/LedgerDialog';
 import { AgentPtpPanel } from './components/AgentPtpPanel';
 import { classifyPtpTiming, type PtpTiming } from '@/lib/recoveryPtp';
 
-type AgentListFilter = 'all' | 'pending' | 'ptp' | 'history';
+// 'overdue' (the default) lists assigned loans with something due now;
+// 'upToDate' lists the rest. Same test as the Overdue / Due amount cards
+// (recoveryDueNow > 0), so the tab counts always match them. Nothing is
+// unassigned — a loan just moves tab as it falls due or is paid up.
+type AgentListFilter = 'overdue' | 'upToDate' | 'pending' | 'ptp' | 'history';
 type PtpSubFilter = 'ALL' | PtpTiming;
 
 export function CollectionsAgentView() {
@@ -40,7 +44,7 @@ export function CollectionsAgentView() {
   const [payLoan, setPayLoan] = useState<Loan | null>(null);
   const [ptpLoan, setPtpLoan] = useState<Loan | null>(null);
   const [statementLoan, setStatementLoan] = useState<Loan | null>(null);
-  const [listFilter, setListFilter] = useState<AgentListFilter>('all');
+  const [listFilter, setListFilter] = useState<AgentListFilter>('overdue');
   const [loanTypeFilter, setLoanTypeFilter] = useState<LoanType | 'ALL'>('ALL');
   const [ptpSubFilter, setPtpSubFilter] = useState<PtpSubFilter>('ALL');
   const [editPending, setEditPending] = useState<{ loan: Loan; claim: CollectionClaimSubmission } | null>(null);
@@ -80,31 +84,61 @@ export function CollectionsAgentView() {
     [d.loans, assignedIds],
   );
 
+  const overdueLoanIds = useMemo(
+    () => new Set(assignedActiveLoans.filter((l) => recoveryDueNow(d, l) > 0).map((l) => l.id)),
+    [d, assignedActiveLoans],
+  );
+  const inListTab = useCallback((l: Loan) => (
+    listFilter === 'overdue' ? overdueLoanIds.has(l.id)
+      : listFilter === 'upToDate' ? !overdueLoanIds.has(l.id)
+        : true
+  ), [listFilter, overdueLoanIds]);
+
+  // Loan-type chip counts for the tab being shown (Overdue or Up to date).
   const loanTypeCounts = useMemo(() => {
-    const counts: Record<string, number> = { ALL: assignedActiveLoans.length };
+    const inTab = assignedActiveLoans.filter(inListTab);
+    const counts: Record<string, number> = { ALL: inTab.length };
     (Object.keys(LOAN_LABELS) as LoanType[]).forEach((t) => {
-      counts[t] = assignedActiveLoans.filter((l) => l.type === t).length;
+      counts[t] = inTab.filter((l) => l.type === t).length;
     });
     return counts;
-  }, [assignedActiveLoans]);
+  }, [assignedActiveLoans, inListTab]);
+
+  const matchesSearch = useCallback((l: Loan, q: string) => {
+    if (!q) return true;
+    const c = d.customers.find((x) => x.id === l.customerId);
+    return (
+      l.loanNumber.toLowerCase().includes(q)
+      || (c?.name ?? '').toLowerCase().includes(q)
+      || (c?.mobile ?? '').includes(q)
+      || (c?.code ?? '').toLowerCase().includes(q)
+      || (c?.city ?? '').toLowerCase().includes(q)
+    );
+  }, [d.customers]);
 
   const loans = useMemo(() => {
     const q = search.trim().toLowerCase();
     return d.loans.filter((l) => {
       if (!assignedIds.includes(l.id) || l.status !== 'ACTIVE') return false;
-      if (listFilter === 'all' && loanTypeFilter !== 'ALL' && l.type !== loanTypeFilter) return false;
+      if (!inListTab(l)) return false;
+      if ((listFilter === 'overdue' || listFilter === 'upToDate') && loanTypeFilter !== 'ALL' && l.type !== loanTypeFilter) return false;
       if (listFilter === 'pending' && !loanHasPendingClaim(l.id)) return false;
-      if (!q) return true;
-      const c = d.customers.find((x) => x.id === l.customerId);
-      return (
-        l.loanNumber.toLowerCase().includes(q)
-        || (c?.name ?? '').toLowerCase().includes(q)
-        || (c?.mobile ?? '').includes(q)
-        || (c?.code ?? '').toLowerCase().includes(q)
-        || (c?.city ?? '').toLowerCase().includes(q)
-      );
+      return matchesSearch(l, q);
     });
-  }, [d.loans, d.customers, assignedIds, search, listFilter, loanTypeFilter, loanHasPendingClaim]);
+  }, [d.loans, assignedIds, search, listFilter, loanTypeFilter, loanHasPendingClaim, inListTab, matchesSearch]);
+
+  // A search or loan-type filter that finds nothing in the open tab may match
+  // loans in the OTHER one (Overdue ↔ Up to date) — say so, so a paid-up
+  // customer is never mistaken for "not assigned to me".
+  const otherTab: AgentListFilter | null = listFilter === 'overdue' ? 'upToDate' : listFilter === 'upToDate' ? 'overdue' : null;
+  const otherTabMatches = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!otherTab || (!q && loanTypeFilter === 'ALL')) return 0;
+    return assignedActiveLoans.filter((l) => (otherTab === 'overdue' ? overdueLoanIds.has(l.id) : !overdueLoanIds.has(l.id))
+      && (loanTypeFilter === 'ALL' || l.type === loanTypeFilter)
+      && matchesSearch(l, q)).length;
+  }, [otherTab, search, loanTypeFilter, assignedActiveLoans, overdueLoanIds, matchesSearch]);
+  const otherTabName = otherTab === 'overdue' ? 'Overdue' : 'Up to date';
 
   const kpis = useMemo(() => {
     const assigned = assignedActiveLoans;
@@ -196,15 +230,15 @@ export function CollectionsAgentView() {
 
       <div className="flex min-w-0 w-full flex-1 flex-col gap-4 px-safe pb-safe pt-1 sm:gap-5 sm:px-5 md:px-6 lg:px-8">
         <div className="grid grid-cols-2 gap-2 sm:gap-2.5 md:grid-cols-4 lg:grid-cols-5 [&>*]:min-w-0">
+          <StatCard label="Assigned" value={String(kpis.assigned)} accent="#6366f1" icon={<HandCoins size={16} />} />
           <StatCard
-            label="Assigned"
-            value={String(kpis.assigned)}
-            accent="#6366f1"
-            icon={<HandCoins size={16} />}
-            onClick={() => setListFilter('all')}
-            active={listFilter === 'all'}
+            label="Overdue"
+            value={String(kpis.overdueCount)}
+            accent="#ef4444"
+            icon={<AlertCircle size={16} />}
+            onClick={() => setListFilter('overdue')}
+            active={listFilter === 'overdue'}
           />
-          <StatCard label="Overdue" value={String(kpis.overdueCount)} accent="#ef4444" icon={<AlertCircle size={16} />} active={kpis.overdueCount > 0} />
           <StatCard label="Due amount" value={inrShort(kpis.overdueAmt)} accent="#f59e0b" icon={<CalendarClock size={16} />} />
           <StatCard
             label="Pending approval"
@@ -230,15 +264,39 @@ export function CollectionsAgentView() {
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 scrollbar-none sm:mx-0 sm:flex-wrap sm:overflow-visible sm:pb-0">
           <button
             type="button"
-            onClick={() => setListFilter('all')}
+            onClick={() => setListFilter('overdue')}
             className={cn(
               'inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-all min-h-11',
-              listFilter === 'all'
-                ? 'bg-gradient-to-r from-blue-700 to-blue-500 text-white shadow-[0_4px_14px_rgba(37,99,235,.35)]'
+              listFilter === 'overdue'
+                ? 'bg-gradient-to-r from-red-600 to-rose-500 text-white shadow-[0_4px_14px_rgba(225,29,72,.35)]'
                 : 'border border-slate-200/90 bg-surface text-muted dark:border-white/[.07]',
             )}
           >
-            <Layers size={14} /> All assignments
+            <AlertCircle size={14} /> Overdue
+            <span className={cn(
+              'rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums',
+              listFilter === 'overdue' ? 'bg-white/25' : 'bg-rose-500/12 text-rose-700 dark:text-rose-200',
+            )}>
+              {kpis.overdueCount}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setListFilter('upToDate')}
+            className={cn(
+              'inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-all min-h-11',
+              listFilter === 'upToDate'
+                ? 'bg-gradient-to-r from-emerald-700 to-emerald-500 text-white shadow-[0_4px_14px_rgba(16,185,129,.35)]'
+                : 'border border-slate-200/90 bg-surface text-muted dark:border-white/[.07]',
+            )}
+          >
+            <Layers size={14} /> Up to date
+            <span className={cn(
+              'rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums',
+              listFilter === 'upToDate' ? 'bg-white/25' : 'bg-slate-100 text-muted dark:bg-white/[.08]',
+            )}>
+              {kpis.assigned - kpis.overdueCount}
+            </span>
           </button>
           <button
             type="button"
@@ -331,7 +389,7 @@ export function CollectionsAgentView() {
           )}
         </div>
 
-        {listFilter === 'all' && assignedIds.length > 0 && (
+        {(listFilter === 'overdue' || listFilter === 'upToDate') && assignedIds.length > 0 && (
           <div className="-mx-0.5 flex gap-2 overflow-x-auto pb-1 scrollbar-none sm:mx-0 sm:flex-wrap sm:overflow-visible sm:pb-0">
             {(
               [['ALL', 'All types'], ...(Object.keys(LOAN_LABELS) as LoanType[]).map((t) => [t, LOAN_LABELS[t]] as const)] as [string, string][]
@@ -390,25 +448,42 @@ export function CollectionsAgentView() {
         ) : loans.length === 0 ? (
           <div className="rounded-card border border-slate-200/90 bg-surface px-6 py-16 text-center shadow-card dark:border-white/[.07]">
             <p className="font-display text-lg font-bold text-ink">
-              {listFilter === 'pending' ? 'No pending submissions' : loanTypeFilter !== 'ALL' ? 'No assignments for this loan type' : 'No matches'}
+              {listFilter === 'pending' ? 'No pending submissions'
+                : otherTabMatches > 0 ? `No matches in ${listFilter === 'overdue' ? 'Overdue' : 'Up to date'}`
+                  : loanTypeFilter !== 'ALL' ? 'No assignments for this loan type'
+                    : search.trim() ? 'No matches'
+                      : listFilter === 'overdue' ? 'No overdue customers'
+                        : 'No up-to-date customers'}
             </p>
             <p className="mt-2 text-[13px] text-muted">
               {listFilter === 'pending'
                 ? 'Collections waiting for admin approval appear here, with their screenshots.'
-                : loanTypeFilter !== 'ALL'
-                  ? 'Try another loan type or clear your search.'
-                  : 'Try another search term.'}
+                : otherTabMatches > 0
+                  ? `${otherTabMatches} match${otherTabMatches === 1 ? '' : 'es'} in ${otherTabName}.`
+                  : loanTypeFilter !== 'ALL'
+                    ? 'Try another loan type or clear your search.'
+                    : search.trim()
+                      ? 'Try another search term.'
+                      : listFilter === 'overdue'
+                        ? 'Everyone assigned to you has nothing due right now.'
+                        : 'Assigned customers with nothing due right now appear here.'}
             </p>
-            {(listFilter === 'pending' || (listFilter === 'all' && loanTypeFilter !== 'ALL')) && (
+            {(listFilter === 'pending' || otherTabMatches > 0 || loanTypeFilter !== 'ALL'
+              || (listFilter === 'overdue' && !search.trim() && kpis.assigned > kpis.overdueCount)) && (
               <button
                 type="button"
                 onClick={() => {
-                  if (listFilter === 'pending') setListFilter('all');
-                  else setLoanTypeFilter('ALL');
+                  if (listFilter === 'pending') setListFilter('overdue');
+                  else if (otherTabMatches > 0 && otherTab) setListFilter(otherTab);
+                  else if (loanTypeFilter !== 'ALL') setLoanTypeFilter('ALL');
+                  else setListFilter('upToDate');
                 }}
                 className="mt-4 text-[13px] font-semibold text-primary hover:underline"
               >
-                {listFilter === 'pending' ? 'View all assignments' : 'Show all loan types'}
+                {listFilter === 'pending' ? 'View overdue customers'
+                  : otherTabMatches > 0 ? `Show in ${otherTabName}`
+                    : loanTypeFilter !== 'ALL' ? 'Show all loan types'
+                      : 'View up-to-date customers'}
               </button>
             )}
           </div>

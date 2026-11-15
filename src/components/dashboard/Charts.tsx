@@ -83,8 +83,11 @@ function EmptyChart({ label, height = 300 }: { label: string; height?: number })
 
 // ── KPI card (Section 1) ──
 export interface KpiTrend { value: string; positive: boolean }
-export function KpiCard({ icon: Icon, tint, iconColor, label, value, hint, trend, onClick, actionLabel }: {
-  icon: LucideIcon; tint: string; iconColor: string; label: string; value: string; hint?: string; trend?: KpiTrend | null;
+export function KpiCard({ icon: Icon, tint, iconColor, label, value, hint, hintTitle, trend, onClick, actionLabel }: {
+  icon: LucideIcon; tint: string; iconColor: string; label: string; value: string; hint?: string;
+  /** Hover text for the hint when it is a shortened form; defaults to the hint. */
+  hintTitle?: string;
+  trend?: KpiTrend | null;
   /** Optional drill-down. When given the card renders as a real <button> so it is
    *  keyboard-focusable and announced as actionable; otherwise it stays a plain
    *  <div> exactly as before. */
@@ -118,7 +121,7 @@ export function KpiCard({ icon: Icon, tint, iconColor, label, value, hint, trend
       {/* Value steps down a little on xl, where the KPI row packs 7 cards —
           full rupee figures must not wrap or clip in a narrow column. */}
       <div className="mt-1 font-display text-[23px] font-bold leading-none tracking-tight tabular-nums text-ink xl:text-[19px]">{value}</div>
-      {hint && <div className="mt-1.5 truncate text-[11.5px] text-muted" title={hint}>{hint}</div>}
+      {hint && <div className="mt-1.5 truncate text-[11.5px] text-muted" title={hintTitle ?? hint}>{hint}</div>}
     </Tag>
   );
 }
