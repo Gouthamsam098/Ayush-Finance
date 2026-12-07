@@ -20,6 +20,8 @@ import {
 import { fmtDate, inr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { RECOVERY_SUBMISSIONS_CHANGED } from '../recoveryStore';
+import type { ReportTxSort } from '@/lib/agentCollectionReport';
+import { sortByTransactionDate } from '@/lib/transactionSort';
 
 const kindMeta: Record<
   AgentActivityKind,
@@ -93,11 +95,13 @@ export function AgentActivityPanel({
   search,
   dateFrom = '',
   dateTo = '',
+  txSort = 'NEWEST',
 }: {
   agentUserId: number;
   search: string;
   dateFrom?: string;
   dateTo?: string;
+  txSort?: ReportTxSort;
 }) {
   const { submissions } = useRecovery();
   const [tick, setTick] = useState(0);
@@ -123,7 +127,7 @@ export function AgentActivityPanel({
     const q = search.trim().toLowerCase();
     const from = dateFrom.trim();
     const to = dateTo.trim();
-    return activities.filter((a) => {
+    const rows = activities.filter((a) => {
       if (from || to) {
         const day = activityOnDate(a.at);
         if (!inDateRange(day, from, to)) return false;
@@ -136,7 +140,8 @@ export function AgentActivityPanel({
         || (a.detail ?? '').toLowerCase().includes(q)
       );
     });
-  }, [activities, search, dateFrom, dateTo]);
+    return sortByTransactionDate(rows, (a) => activityOnDate(a.at), (a) => a.id, txSort);
+  }, [activities, search, dateFrom, dateTo, txSort]);
 
   const hasFilters = Boolean(search.trim() || dateFrom.trim() || dateTo.trim());
 

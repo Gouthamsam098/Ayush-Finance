@@ -23,12 +23,15 @@ import { config } from '@/lib/config';
 import { ApiError } from '@/lib/api';
 import { loanApi } from '@/services/loanApi';
 import {
-  Search, Plus, FileText, Pencil, Trash2, CheckCircle2, SlidersHorizontal, MoreVertical,
+  Plus, FileText, Pencil, Trash2, CheckCircle2, SlidersHorizontal, MoreVertical,
   Wallet, AlertTriangle, CalendarClock, Layers, Lock, RotateCcw, ArrowUpDown, Activity, IndianRupee,
   User, Calendar, Car, Phone, Calculator, Percent, X, ChevronLeft, ChevronRight, ChevronDown, PiggyBank,
 } from 'lucide-react';
 import { LedgerDialog } from '@/components/LedgerDialog';
 import { DatePicker } from '@/components/ui/date-picker';
+import type { ReportTxSort } from '@/lib/agentCollectionReport';
+import { TransactionSortToggle } from '@/components/ui/transaction-sort-toggle';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 
 const TYPE_OPTS = (Object.keys(LOAN_LABELS) as LoanType[]).map((v) => ({ value: v, label: LOAN_LABELS[v] }));
 
@@ -188,6 +191,13 @@ function validateLoanForm(f: LoanForm): LoanErrors {
 // the set it counted rather than a wider one.
 type Urgency = 'all' | 'overdue' | 'today' | 'soon';
 type SortMode = 'newest' | 'urgency' | 'amount';
+
+function cmpLoanTransactionDate(a: Loan, b: Loan, sort: ReportTxSort): number {
+  if (a.loanDate !== b.loanDate) {
+    return sort === 'NEWEST' ? (a.loanDate < b.loanDate ? 1 : -1) : (a.loanDate < b.loanDate ? -1 : 1);
+  }
+  return sort === 'NEWEST' ? b.id - a.id : a.id - b.id;
+}
 type PortfolioTab = 'active' | 'closed';
 
 /** Drawer-managed loan filters (draft is edited in the drawer, applied on button). */
@@ -279,6 +289,7 @@ export default function Loans() {
   const [errors, setErrors] = useState<LoanErrors>({});
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(6);
+  const [txSort, setTxSort] = useState<ReportTxSort>('NEWEST');
 
   const custName = (id: number) => d.customers.find((c) => c.id === id)?.name ?? '—';
   const set = <K extends keyof LoanForm>(k: K, v: string) => {
@@ -499,18 +510,18 @@ export default function Loans() {
 
   const rows = useMemo(() => {
     const r = d.loans.filter((l) => loanPasses(l, filters));
-    if (filters.sort === 'newest') r.sort((a, b) => b.id - a.id); // latest-created first
+    if (filters.sort === 'newest') r.sort((a, b) => cmpLoanTransactionDate(a, b, txSort));
     if (filters.sort === 'urgency') r.sort((a, b) => (dueInDaysOf(a) ?? 9999) - (dueInDaysOf(b) ?? 9999));
     if (filters.sort === 'amount') r.sort((a, b) => d.outstandingFor(b) - d.outstandingFor(a));
     return r;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [d.loans, d.collections, d.customers, filters, urgency, query, portfolioTab]);
+  }, [d.loans, d.collections, d.customers, filters, urgency, query, portfolioTab, txSort]);
 
   // Pagination (mirrors Customers). Reset to page 1 whenever the result set changes.
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const pageRows = rows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  useEffect(() => { setPage(1); }, [query, urgency, filters, pageSize, portfolioTab]);
+  useEffect(() => { setPage(1); }, [query, urgency, filters, pageSize, portfolioTab, txSort]);
 
   // Live count of what the drawer draft would match (respects urgency + search).
   const draftMatchCount = useMemo(
@@ -529,6 +540,14 @@ export default function Loans() {
         : urgency === 'soon' ? 'due soon' : 'active loans';
   const openFilters = () => { setDraft(filters); setFilterOpen(true); };
   const applyDraft = () => { setFilters(draft); setFilterOpen(false); };
+  const pickTxSort = (next: ReportTxSort) => {
+    setTxSort(next);
+    if (filters.sort !== 'newest') {
+      const nextFilters = { ...filters, sort: 'newest' as const };
+      setFilters(nextFilters);
+      setDraft(nextFilters);
+    }
+  };
 
   // One write at a time: the form's Save and the confirm dialogs' actions.
   const saveGuard = useSubmitGuard();
@@ -730,7 +749,7 @@ export default function Loans() {
             <span className="text-muted">{activeLabel}</span>
             {filtersOn && (
               <button
-                onClick={() => { setFilters(defaultLoanFilters()); setDraft(defaultLoanFilters()); setUrgency('all'); setQuery(''); }}
+                onClick={() => { setFilters(defaultLoanFilters()); setDraft(defaultLoanFilters()); setUrgency('all'); setQuery(''); setTxSort('NEWEST'); }}
                 className="ml-1 text-[13px] font-semibold text-blue-500 hover:underline"
               >
                 Clear
@@ -739,16 +758,16 @@ export default function Loans() {
           </div>
 
           <div className="flex w-full min-w-0 flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
-            {/* Search */}
-            <div className="flex w-full min-w-0 items-center gap-2 rounded-[11px] border-[0.5px] border-slate-200/80 bg-white px-3.5 py-[9px] focus-within:border-blue-400 sm:w-60 dark:border-white/[.08] dark:bg-surface">
-              <Search size={16} className="shrink-0 text-slate-400" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search loan, borrower…"
-                className="w-full bg-transparent text-[14px] text-ink outline-none placeholder:text-muted"
-              />
-            </div>
+            <ExpandableSearch
+              value={query}
+              onChange={setQuery}
+              placeholder="Search loan, borrower…"
+              ariaLabel="Search loans"
+              expandedClassName="w-full sm:w-60"
+              inputClassName="text-[14px]"
+            />
+
+            <TransactionSortToggle value={txSort} onChange={pickTxSort} />
 
             {/* Filters — opens the premium drawer (same pattern as Customers) */}
             <button
@@ -938,7 +957,7 @@ export default function Loans() {
           {/* Sort */}
           <FilterCard icon={<ArrowUpDown size={16} />} title="Sort by" color="amber" active={draft.sort !== 'newest'}>
             <SegGroup>
-              <Seg active={draft.sort === 'newest'} onClick={() => setDraft({ ...draft, sort: 'newest' })} tone="amber">Newest</Seg>
+              <Seg active={draft.sort === 'newest'} onClick={() => setDraft({ ...draft, sort: 'newest' })} tone="amber">Loan date</Seg>
               <Seg active={draft.sort === 'urgency'} onClick={() => setDraft({ ...draft, sort: 'urgency' })} tone="amber">Due next</Seg>
               <Seg active={draft.sort === 'amount'} onClick={() => setDraft({ ...draft, sort: 'amount' })} tone="amber">Largest first</Seg>
             </SegGroup>

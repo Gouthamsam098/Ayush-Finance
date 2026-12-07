@@ -5,6 +5,7 @@ import {
   HandCoins, AlertTriangle, IndianRupee, CalendarClock, FileSpreadsheet, Loader2,
 } from 'lucide-react';
 import { Dialog } from '@/components/ui/dialog';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 import { WhatsAppIcon } from '@/components/ui/whatsapp-icon';
 import { CityPill } from '@/components/ui/filter-kit';
 import { useToast } from '@/components/ui/toast';
@@ -317,19 +318,16 @@ export function OverdueLoansDialog({
 
           {/* Search + export */}
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex min-w-[200px] flex-1 items-center gap-2 rounded-xl border-[0.5px] border-slate-200/80 bg-white px-3 py-2 focus-within:border-indigo-400 dark:border-white/[.08] dark:bg-surface2">
-              <Search size={15} className="shrink-0 text-slate-400" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search customer, loan no, type…"
-                aria-label="Search overdue loans"
-                className="w-full bg-transparent text-[13.5px] text-ink outline-none placeholder:text-muted"
-              />
-              {query && (
-                <button onClick={() => setQuery('')} aria-label="Clear search" className="shrink-0 rounded p-0.5 text-muted hover:text-ink"><X size={14} /></button>
-              )}
-            </div>
+            <ExpandableSearch
+              value={query}
+              onChange={setQuery}
+              variant="ghost"
+              expandedClassName="min-w-[200px] flex-1"
+              className="min-w-0 flex-1"
+              placeholder="Search customer, loan no, type…"
+              ariaLabel="Search overdue loans"
+              inputClassName="text-[13.5px]"
+            />
             <button
               onClick={exportPDF}
               disabled={exporting || view.length === 0}

@@ -47,12 +47,21 @@ export function PromiseToPayDialog({ open, onClose, loan, customerName, existing
       setError('Promise date cannot be in the past');
       return;
     }
+    let promisedAmount: number | undefined;
+    if (amount.trim()) {
+      const n = Number(amount);
+      if (!Number.isFinite(n) || n <= 0 || Math.round(n) !== n) {
+        setError('Enter a valid whole rupee amount, or leave amount empty');
+        return;
+      }
+      promisedAmount = n;
+    }
     setSaving(true);
     setError(null);
     try {
       await onSubmit({
         promiseDate,
-        promisedAmount: amount.trim() ? Number(amount) : undefined,
+        promisedAmount,
         note: note.trim(),
       });
       onClose();
@@ -71,8 +80,8 @@ export function PromiseToPayDialog({ open, onClose, loan, customerName, existing
       subtitle={`${customerName} · ${loan.loanNumber}`}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button onClick={() => void save()} disabled={saving}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="button" onClick={() => void save()} disabled={saving}>
             <CalendarClock size={15} /> {existingOpen ? 'Update promise' : 'Save promise'}
           </Button>
         </>

@@ -18,7 +18,8 @@ import { CollectionProgress } from '@/components/CollectionProgress';
 import { inr, inrShort, fmtDate, todayISO, isoLocal, DAILY_TERM, addDays } from '@/lib/format';
 import { CustomerAvatar } from '@/components/CustomerAvatar';
 import { cn } from '@/lib/utils';
-import { Search, X, ScrollText, Inbox, Layers, Wallet, TrendingUp, CalendarClock, HandCoins, ShieldCheck, UserCheck, ChevronDown, ImageIcon } from 'lucide-react';
+import { Search, ScrollText, Inbox, Layers, Wallet, TrendingUp, CalendarClock, HandCoins, ShieldCheck, UserCheck, ChevronDown, ImageIcon } from 'lucide-react';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 import {
   countPendingPaymentProofs,
   listPaymentProofs,
@@ -29,6 +30,10 @@ import { ADMIN_DISMISSALS_CHANGED, isRecoverySubmissionDismissed } from '@/lib/a
 import { recoveryAgentNameByLoanId } from '@/features/recovery/agentLookup';
 import { hasActiveRecoveryAgents } from '@/features/recovery/recoveryAutoAssign';
 import { CustomerPortalProofsPanel } from '@/features/customer-portal/components/CustomerPortalProofsPanel';
+import type { ReportTxSort } from '@/lib/agentCollectionReport';
+import { lastCollectionDateByLoan, loanListTransactionDate, sortByTransactionDate } from '@/lib/transactionSort';
+import { TransactionSortToggle } from '@/components/ui/transaction-sort-toggle';
+import { isActiveOpenPromise } from '@/lib/recoveryPtp';
 
 
 /** Days denominator for the progress bar: daily loans use their term, Flexible uses its chosen days, everything else a 30-day cycle. */
@@ -89,6 +94,7 @@ export default function Collections() {
   const [ledgerAutoAdd, setLedgerAutoAdd] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [txSort, setTxSort] = useState<ReportTxSort>('NEWEST');
 
   const openLedger = (loan: Loan) => {
     setLedgerAutoAdd(false);
@@ -113,9 +119,11 @@ export default function Collections() {
   // the wrong row was one mis-click away and the entry carried no context.
   // Finding the loan here and paying inside its ledger shows the schedule,
   // what is due, and what was already collected before any money is written.
+  const lastPayByLoan = useMemo(() => lastCollectionDateByLoan(d.collections), [d.collections]);
+
   const loansToShow = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return d.loans.filter((l) => {
+    const filtered = d.loans.filter((l) => {
       if (l.status !== 'ACTIVE') return false;
       if (typeFilter !== 'ALL' && l.type !== typeFilter) return false;
       if (!q) return true;
@@ -128,7 +136,13 @@ export default function Collections() {
         || LOAN_LABELS[l.type].toLowerCase().includes(q)
       );
     });
-  }, [d.loans, d.customers, typeFilter, search]);
+    return sortByTransactionDate(
+      filtered,
+      (l) => loanListTransactionDate(l, lastPayByLoan),
+      (l) => l.id,
+      txSort,
+    );
+  }, [d.loans, d.customers, typeFilter, search, lastPayByLoan, txSort]);
 
   // Pagination. `loansToShow` is the FULL filtered set (the chip counts and the
   // empty state must keep reading it); `pageLoans` is the slice rendered by
@@ -139,7 +153,7 @@ export default function Collections() {
   const pageLoans = loansToShow.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   // Any change to the result set returns to page 1 — a filter that shrinks the
   // list to 4 loans must not leave the collector staring at an empty page 3.
-  useEffect(() => { setPage(1); }, [search, typeFilter, pageSize]);
+  useEffect(() => { setPage(1); }, [search, typeFilter, pageSize, txSort]);
 
   const refreshRecoveryQueue = useCallback(() => {
     if (recoveryDemo) recovery.refresh();
@@ -169,7 +183,7 @@ export default function Collections() {
     if (!recoveryDemo) return 0;
     return recovery.submissions.filter(
       (s) => s.type === 'PROMISE_TO_PAY'
-        && s.status === 'OPEN'
+        && isActiveOpenPromise(s)
         && !isRecoverySubmissionDismissed(s.id),
     ).length;
   }, [recoveryDemo, recovery.submissions, proofTick]);
@@ -261,7 +275,8 @@ export default function Collections() {
         </button>
       )}
 
-      <div className="-mx-0.5 flex gap-2 overflow-x-auto pb-1 scrollbar-none sm:mx-0 sm:flex-wrap sm:overflow-visible sm:pb-0">
+      <div className="flex items-start justify-between gap-2">
+      <div className="-mx-0.5 flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1 scrollbar-none sm:mx-0 sm:flex-wrap sm:overflow-visible sm:pb-0">
         <button
           type="button"
           onClick={() => setStaffTab('portfolio')}
@@ -340,13 +355,16 @@ export default function Collections() {
           )}
         </button>
       </div>
+      <TransactionSortToggle value={txSort} onChange={setTxSort} className="mt-0.5" />
+      </div>
 
       {staffTab === 'recovery' && showRecoveryTab ? (
-        <RecoveryQueuePanel />
+        <RecoveryQueuePanel txSort={txSort} />
       ) : staffTab === 'ptp' && showRecoveryTab ? (
-        <RecoveryPtpPanel />
+        <RecoveryPtpPanel txSort={txSort} />
       ) : staffTab === 'portal-proofs' ? (
         <CustomerPortalProofsPanel
+          txSort={txSort}
           canReview={canCollect}
           onOpenLoan={(loanId) => {
             const loan = d.loans.find((l) => l.id === loanId);
@@ -369,25 +387,14 @@ export default function Collections() {
 
       {/* Find the loan to collect against. Recording a payment starts HERE:
           search → open that loan's ledger → add against the day it pays. */}
-      <div className="relative">
-        <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search customer, loan number, mobile…"
-          aria-label="Search loans to record a collection against"
-          className="h-11 w-full rounded-xl border-[0.5px] border-slate-200 bg-white pl-10 pr-10 text-sm text-ink outline-none transition-all placeholder:text-muted focus:border-primary focus:ring-4 focus:ring-primary/10 dark:border-white/[.08] dark:bg-surface"
-        />
-        {search && (
-          <button
-            onClick={() => setSearch('')}
-            aria-label="Clear search"
-            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1 text-muted transition-colors hover:bg-slate-100 hover:text-ink dark:hover:bg-white/[.06]"
-          >
-            <X size={15} />
-          </button>
-        )}
-      </div>
+      <ExpandableSearch
+        value={search}
+        onChange={setSearch}
+        size="lg"
+        expandedClassName="w-full max-w-md"
+        placeholder="Name, loan no., mobile…"
+        ariaLabel="Search loans to record a collection against"
+      />
 
       {/* Loan type filter chips */}
       <div className="-mx-0.5 flex gap-2 overflow-x-auto pb-1 scrollbar-none sm:mx-0 sm:flex-wrap sm:overflow-visible sm:pb-0">

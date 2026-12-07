@@ -9,7 +9,8 @@ import { StatCard } from '@/components/ui/stat-card';
 import { inrShort, todayISO } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { DateRangeFilter } from '@/components/ui/date-range-filter';
-import { HandCoins, Search, X, CalendarClock, AlertCircle, Clock, Layers, ScrollText } from 'lucide-react';
+import { HandCoins, CalendarClock, AlertCircle, Clock, Layers, ScrollText } from 'lucide-react';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 import { AgentActivityPanel } from './components/AgentActivityPanel';
 import { recordAgentActivity } from '@/lib/recoveryAgentActivity';
 import { RecoveryAssignmentCard } from './components/RecoveryAssignmentCard';
@@ -25,6 +26,9 @@ import type { CollectionClaimSubmission, PromiseSubmission } from './types';
 import { LedgerDialog } from '@/components/LedgerDialog';
 import { AgentPtpPanel } from './components/AgentPtpPanel';
 import { classifyPtpTiming, type PtpTiming } from '@/lib/recoveryPtp';
+import type { ReportTxSort } from '@/lib/agentCollectionReport';
+import { lastCollectionDateByLoan, loanListTransactionDate, sortByTransactionDate } from '@/lib/transactionSort';
+import { TransactionSortToggle } from '@/components/ui/transaction-sort-toggle';
 
 // 'overdue' (the default) lists assigned loans with something due now;
 // 'upToDate' lists the rest. Same test as the Overdue / Due amount cards
@@ -47,6 +51,7 @@ export function CollectionsAgentView() {
   const [listFilter, setListFilter] = useState<AgentListFilter>('overdue');
   const [loanTypeFilter, setLoanTypeFilter] = useState<LoanType | 'ALL'>('ALL');
   const [ptpSubFilter, setPtpSubFilter] = useState<PtpSubFilter>('ALL');
+  const [txSort, setTxSort] = useState<ReportTxSort>('NEWEST');
   const [editPending, setEditPending] = useState<{ loan: Loan; claim: CollectionClaimSubmission } | null>(null);
   const editInitial = useMemo(() => {
     if (!editPending) return undefined;
@@ -116,16 +121,30 @@ export function CollectionsAgentView() {
     );
   }, [d.customers]);
 
+  const lastPayByLoan = useMemo(() => lastCollectionDateByLoan(d.collections), [d.collections]);
+
   const loans = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return d.loans.filter((l) => {
+    const filtered = d.loans.filter((l) => {
       if (!assignedIds.includes(l.id) || l.status !== 'ACTIVE') return false;
       if (!inListTab(l)) return false;
       if ((listFilter === 'overdue' || listFilter === 'upToDate') && loanTypeFilter !== 'ALL' && l.type !== loanTypeFilter) return false;
       if (listFilter === 'pending' && !loanHasPendingClaim(l.id)) return false;
       return matchesSearch(l, q);
     });
-  }, [d.loans, assignedIds, search, listFilter, loanTypeFilter, loanHasPendingClaim, inListTab, matchesSearch]);
+    return sortByTransactionDate(
+      filtered,
+      (l) => {
+        if (listFilter === 'pending') {
+          const claim = latestCollectionClaimForAgent(l.id, user.id, recovery.submissions) as CollectionClaimSubmission | undefined;
+          if (claim) return claim.receiptDate || claim.createdAt.slice(0, 10);
+        }
+        return loanListTransactionDate(l, lastPayByLoan);
+      },
+      (l) => l.id,
+      txSort,
+    );
+  }, [d.loans, assignedIds, search, listFilter, loanTypeFilter, loanHasPendingClaim, inListTab, matchesSearch, lastPayByLoan, txSort, user.id, recovery.submissions]);
 
   // A search or loan-type filter that finds nothing in the open tab may match
   // loans in the OTHER one (Overdue ↔ Up to date) — say so, so a paid-up
@@ -261,7 +280,8 @@ export function CollectionsAgentView() {
           />
         </div>
 
-        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 scrollbar-none sm:mx-0 sm:flex-wrap sm:overflow-visible sm:pb-0">
+        <div className="flex items-start justify-between gap-2">
+        <div className="-mx-1 flex min-w-0 flex-1 gap-2 overflow-x-auto px-1 pb-1 scrollbar-none sm:mx-0 sm:flex-wrap sm:overflow-visible sm:pb-0">
           <button
             type="button"
             onClick={() => setListFilter('overdue')}
@@ -346,6 +366,8 @@ export function CollectionsAgentView() {
             <ScrollText size={14} /> Activity
           </button>
         </div>
+        <TransactionSortToggle value={txSort} onChange={setTxSort} className="mt-1" />
+        </div>
 
         <div
           className={cn(
@@ -353,26 +375,22 @@ export function CollectionsAgentView() {
             listFilter === 'history' && 'sm:gap-3',
           )}
         >
-          <div className="relative min-w-0 flex-1">
-            <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={
-                listFilter === 'ptp'
-                  ? 'Search promises…'
-                  : listFilter === 'history'
-                    ? 'Search activity…'
-                    : 'Search your assignments…'
-              }
-              className="h-12 w-full min-w-0 rounded-xl border border-slate-200 bg-surface pl-10 pr-10 text-base outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 dark:border-white/[.08] sm:h-11 sm:text-sm"
-            />
-            {search && (
-              <button type="button" onClick={() => setSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted">
-                <X size={15} />
-              </button>
-            )}
-          </div>
+          <ExpandableSearch
+            value={search}
+            onChange={setSearch}
+            size="lg"
+            className="shrink-0 sm:h-11"
+            expandedClassName="w-full min-w-0"
+            placeholder={
+              listFilter === 'ptp'
+                ? 'Search promises…'
+                : listFilter === 'history'
+                  ? 'Search activity…'
+                  : 'Search your assignments…'
+            }
+            ariaLabel="Search assignments"
+            inputClassName="text-base sm:text-sm"
+          />
           {listFilter === 'history' && (
             <DateRangeFilter
               from={activityDateFrom}
@@ -428,6 +446,7 @@ export function CollectionsAgentView() {
             search={search}
             dateFrom={activityDateFrom}
             dateTo={activityDateTo}
+            txSort={txSort}
           />
         ) : listFilter === 'ptp' ? (
           <AgentPtpPanel
@@ -436,6 +455,7 @@ export function CollectionsAgentView() {
             search={search}
             filter={ptpSubFilter}
             onFilterChange={setPtpSubFilter}
+            txSort={txSort}
             onCollect={collectForLoanId}
             onFulfill={(id) => void closePtp(id, 'FULFILLED')}
             onCancel={(id) => void closePtp(id, 'CANCELLED')}

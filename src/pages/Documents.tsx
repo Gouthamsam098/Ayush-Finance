@@ -3,6 +3,7 @@ import { useSelector } from 'react-redux';
 import { useData } from '@/mock/DataContext';
 import type { RootState } from '@/store';
 import { StatCard } from '@/components/ui/stat-card';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Dialog } from '@/components/ui/dialog';
@@ -18,7 +19,7 @@ import { documentApi, type DocumentType, type CustomerDocument } from '@/service
 import { ApiError } from '@/lib/api';
 import {
   Plus, ChevronRight, Eye, Trash2, Download, UploadCloud, FileText,
-  Image as ImageIcon, Search, FolderOpen, Files, HardDrive, Loader2, User,
+  Image as ImageIcon, FolderOpen, Files, HardDrive, Loader2, User,
 } from 'lucide-react';
 
 /** Friendly labels for the backend's document type codes. */
@@ -266,10 +267,14 @@ export default function Documents() {
         <div className="text-[13px] text-muted">
           {loading ? 'Loading documents…' : <><span className="font-semibold text-ink">{filtered.length}</span> {filtered.length === 1 ? 'customer' : 'customers'} · <span className="font-semibold text-ink">{totalDocs}</span> files</>}
         </div>
-        <div className="flex w-full items-center gap-2 rounded-[11px] border-[0.5px] border-slate-200/80 bg-white px-3.5 py-[9px] focus-within:border-blue-400 sm:w-72 dark:border-white/[.08] dark:bg-surface">
-          <Search size={16} className="shrink-0 text-slate-400" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search customer or document…" className="w-full bg-transparent text-[14px] text-ink outline-none placeholder:text-muted" />
-        </div>
+        <ExpandableSearch
+          value={query}
+          onChange={setQuery}
+          placeholder="Search customer or document…"
+          ariaLabel="Search documents"
+          expandedClassName="w-full sm:w-72"
+          inputClassName="text-[14px]"
+        />
       </div>
 
       {/* Customer groups */}

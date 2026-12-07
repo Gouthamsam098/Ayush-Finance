@@ -9,7 +9,6 @@ import {
   addSubmission,
   getAssignedLoanIds,
   listSubmissions,
-  openPromisesForLoanAgent,
   setAssignedLoanIds,
   updateSubmission,
   clearAssignmentsForUser,
@@ -296,8 +295,41 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
       updateSubmission(row.id, { status: 'CANCELLED', reviewedAt: closedAt } as Partial<PromiseSubmission>);
     };
 
-    const openRows = openPromisesForLoanAgent(input.loanId, input.agentUserId);
-    const latestOpen = openRows[0];
+    // Storage may still be OPEN while a stale browser overlay (failed close) hides it from UI filters.
+    const storedOpenForLoan = listSubmissions()
+      .filter(
+        (s): s is PromiseSubmission =>
+          s.loanId === input.loanId
+          && s.agentUserId === input.agentUserId
+          && s.type === 'PROMISE_TO_PAY'
+          && s.status === 'OPEN',
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    const latestOpen = storedOpenForLoan[0];
+
+    const clearPromiseBrowserState = (loanId: number, ...ids: string[]) => {
+      const idSet = new Set(ids);
+      listSubmissions()
+        .filter((s) => s.type === 'PROMISE_TO_PAY' && (s.loanId === loanId || idSet.has(s.id)))
+        .forEach((s) => {
+          clearPromiseLocalPatch(s.id);
+          clearPromiseStatusOverlay(s.id);
+        });
+    };
+
+    const logPtpActivity = (hadOpen: boolean) => {
+      recordAgentActivity({
+        agentUserId: input.agentUserId,
+        at: new Date().toISOString(),
+        kind: 'PTP_SET',
+        loanId: input.loanId,
+        loanNumber: input.loanNumber,
+        customerName: input.customerName,
+        title: hadOpen ? 'Promise updated' : 'Promise to pay',
+        detail: `Due ${input.promiseDate}${input.promisedAmount ? ` · ₹${input.promisedAmount.toLocaleString('en-IN')}` : ''}`,
+        amountRupees: input.promisedAmount,
+      });
+    };
 
     if (config.useApi) {
       // The server keeps one open promise per loan: promising again updates
@@ -309,8 +341,7 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
           promisedAmount: input.promisedAmount,
           note,
         });
-        for (const row of openRows) clearPromiseLocalPatch(row.id);
-        clearPromiseLocalPatch(saved.id);
+        clearPromiseBrowserState(input.loanId, saved.id, ...storedOpenForLoan.map((r) => r.id));
         upsertCachedSubmission(saved);
         refresh();
         return null;
@@ -320,10 +351,12 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (latestOpen) {
-      for (const dup of openRows.slice(1)) {
+      for (const dup of storedOpenForLoan.slice(1)) {
         cancelOpenPromise(dup);
       }
+      clearPromiseStatusOverlay(latestOpen.id);
       updateSubmission(latestOpen.id, patch);
+      logPtpActivity(true);
       refresh();
       return null;
     }
@@ -342,6 +375,7 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
       createdAt: new Date().toISOString(),
     };
     addSubmission(row);
+    logPtpActivity(false);
     refresh();
     return null;
   }, [refresh]);

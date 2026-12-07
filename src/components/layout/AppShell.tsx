@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
+import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
 import { logout } from '@/store/authSlice';
 import { authApi } from '@/services/authApi';
 import type { RootState } from '@/store';
@@ -8,12 +9,13 @@ import { useData } from '@/mock/DataContext';
 import { todayISO } from '@/lib/format';
 import { withUiModuleAccess } from '@/lib/uiModuleAccess';
 import { usePasswordResetRequestCount } from '@/hooks/usePasswordResetRequestCount';
+import { useNavFeedback } from '@/lib/navFeedback';
 import { cn } from '@/lib/utils';
 import BrandLogo, { BrandMark } from '@/components/BrandLogo';
 import { LoadErrorBanner } from '@/components/layout/LoadErrorBanner';
 import {
   LayoutDashboard, Users, FileText, HandCoins, Wallet, BarChart3, Landmark,
-  FolderOpen, Settings, ChevronsLeft, LogOut, Moon, Sun,
+  FolderOpen, Settings, ChevronsLeft, LogOut, Moon, Sun, Volume2, VolumeX,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -60,6 +62,9 @@ export function AppShell() {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
+  const prefersReducedMotion = useReducedMotion();
+  const { soundEnabled, toggleSound, trigger: triggerNavFeedback } = useNavFeedback();
   const d = useData();
   const user = useSelector((s: RootState) => s.auth.user);
   const isAdmin = user?.role === 'ADMIN';
@@ -124,27 +129,27 @@ export function AppShell() {
       <aside
         className={cn(
           // Mobile/tablet: fixed off-canvas drawer that slides in over the content.
-          'fixed inset-y-0 left-0 z-50 flex w-[240px] flex-col overflow-hidden border-r border-slate-200 bg-white transition-transform duration-200 ease-[cubic-bezier(.4,0,.2,1)] dark:border-transparent dark:bg-[#0c1220]',
+          // Light slate-white glass rail in light mode, deep obsidian-indigo in dark mode.
+          'fixed inset-y-0 left-0 z-50 flex w-[240px] flex-col overflow-hidden border-r border-slate-200/80 bg-slate-50/90 backdrop-blur-xl transition-transform duration-200 ease-[cubic-bezier(.4,0,.2,1)] dark:border-white/[.06] dark:bg-[#0b1020]/95',
           mobileOpen ? 'translate-x-0' : '-translate-x-full',
           // Desktop (lg+): static in-flow sidebar, width driven by collapse — unchanged.
           'lg:static lg:z-auto lg:shrink-0 lg:translate-x-0 lg:transition-[width]',
-          collapsed ? 'lg:w-[72px]' : 'lg:w-[200px]',
+          collapsed ? 'lg:w-[74px]' : 'lg:w-[214px]',
         )}
       >
-        {/* Logo + collapse toggle. Collapsed the rail is only 72px, so the gap
-            and side padding tighten to fit the mark and the toggle side by side
-            (6 + 24 + 4 + 22 + 6 = 62px). The previous 32px mark at gap-2.5
-            overflowed, which is what made the toggle overlap the logo. Keeping
-            them in a ROW (not stacked) holds the header at the same height as
+        {/* Subtle ambient violet-indigo sheen behind the rail */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -left-16 top-16 h-48 w-48 rounded-full bg-[#6D4AFF]/[.06] blur-3xl dark:bg-[#6D4AFF]/[.14]"
+        />
+        {/* Logo + collapse toggle. Collapsed the rail is only 74px, so the gap
+            and side padding tighten to fit the mark and the toggle side by side.
+            Keeping them in a ROW (not stacked) holds the header at the same height as
             when expanded, so the nav below doesn't jump on collapse. */}
         <div className={cn(
-          'flex min-h-[58px] items-center gap-2.5 border-b border-slate-200 px-2.5 py-3 dark:border-white/[.07]',
+          'relative z-10 flex min-h-[58px] items-center gap-2.5 border-b border-slate-200/80 px-2.5 py-3 dark:border-white/[.07]',
           collapsed && 'justify-center gap-1 px-1.5',
         )}>
-          {/* Brand: the full lockup when there is room, the monogram alone when
-              collapsed. Both are the official artwork and follow the theme —
-              brand blue on light, white on dark (previously a purple-plated
-              PNG icon that was off-brand in both). */}
           {collapsed ? (
             <BrandMark className="h-6 w-6" />
           ) : (
@@ -155,85 +160,149 @@ export function AppShell() {
           <button
             onClick={() => setCollapsed((c) => !c)}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-400 hover:text-slate-600 lg:flex dark:border-white/10 dark:bg-white/[.04] dark:text-slate-500 dark:hover:text-slate-300"
+            className="hidden h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-white/80 text-slate-400 hover:border-slate-300 hover:text-slate-700 lg:flex dark:border-white/10 dark:bg-white/[.05] dark:text-slate-500 dark:hover:text-slate-200"
           >
             <ChevronsLeft size={14} className={cn('transition-transform duration-200', collapsed && 'rotate-180')} />
           </button>
         </div>
 
-        {/* Nav */}
-        <nav className="flex-1 overflow-y-auto px-[7px] py-2">
-          {NAV.map((section) => {
-            const items = section.items.filter(canSee);
-            if (items.length === 0) return null;
-            return (
-            <div key={section.heading}>
-              {items.map(({ to, label, icon: Icon, badgeKey }) => {
-                const badge = badgeFor(badgeKey);
-                return (
-                  <NavLink
-                    key={to}
-                    to={to}
-                    end={to === '/'}
-                    onClick={() => setMobileOpen(false)}
-                    title={collapsed ? label : undefined}
-                    className={({ isActive }) =>
-                      cn(
-                        'group relative mb-px flex items-center gap-2.5 rounded-lg px-[7px] py-[9px] transition-colors',
-                        collapsed && 'justify-center',
-                        isActive ? 'bg-blue-50 dark:bg-blue-500/[.18]' : 'hover:bg-slate-100 dark:hover:bg-white/[.05]',
-                      )
-                    }
-                  >
-                    {({ isActive }) => (
-                      <>
-                        {isActive && !collapsed && (
-                          <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-sm bg-blue-500" />
-                        )}
-                        <Icon
-                          size={19}
-                          className={cn(
-                            'shrink-0 transition-colors',
-                            isActive ? 'text-blue-600 dark:text-blue-300' : 'text-slate-500 group-hover:text-slate-700 dark:text-slate-400 dark:group-hover:text-slate-200',
+        {/* Nav — frosted glass hover + shared-element liquid violet pill morph */}
+        <nav className="relative z-10 flex-1 overflow-y-auto px-2 py-2.5">
+          <LayoutGroup id="anush-sidebar-nav">
+            {NAV.map((section, sectionIdx) => {
+              const items = section.items.filter(canSee);
+              if (items.length === 0) return null;
+              return (
+                <div key={section.heading} className={cn(sectionIdx > 0 && 'mt-3 pt-2 border-t border-slate-200/60 dark:border-white/[.05]')}>
+                  {!collapsed && (
+                    <div className="mb-1 px-2.5 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400/90 dark:text-slate-500">
+                      {section.heading}
+                    </div>
+                  )}
+                  <div className="space-y-0.5">
+                    {items.map(({ to, label, icon: Icon, badgeKey }) => {
+                      const badge = badgeFor(badgeKey);
+                      const isCurrentRoute = to === '/'
+                        ? location.pathname === '/'
+                        : location.pathname === to || location.pathname.startsWith(`${to}/`);
+                      return (
+                        <NavLink
+                          key={to}
+                          to={to}
+                          end={to === '/'}
+                          onClick={() => {
+                            if (!isCurrentRoute) triggerNavFeedback();
+                            setMobileOpen(false);
+                          }}
+                          title={collapsed ? label : undefined}
+                          className={({ isActive }) =>
+                            cn(
+                              'group relative flex items-center gap-2.5 rounded-xl border px-2 py-1.5 transition-all duration-200',
+                              collapsed && 'justify-center px-1.5',
+                              isActive
+                                ? 'border-transparent text-[#5B35F5] dark:text-[#E9E4FF]'
+                                : 'border-transparent text-slate-600 hover:border-white/90 hover:bg-white/65 hover:text-slate-900 hover:shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] dark:text-slate-400 dark:hover:border-white/[.08] dark:hover:bg-white/[.05] dark:hover:text-slate-100',
+                            )
+                          }
+                        >
+                          {({ isActive }) => (
+                            <>
+                              {/* Liquid frosted glass morphing pill (shared layoutId) */}
+                              {isActive && (
+                                <motion.span
+                                  layoutId="sidebar-liquid-pill"
+                                  transition={
+                                    prefersReducedMotion
+                                      ? { duration: 0 }
+                                      : { type: 'spring', stiffness: 380, damping: 30, mass: 0.85 }
+                                  }
+                                  className={cn(
+                                    'pointer-events-none absolute inset-0 z-0 rounded-xl border backdrop-blur-md',
+                                    'border-[#6D4AFF]/20 bg-gradient-to-r from-[#EDE9FE]/95 via-[#F5F3FF]/90 to-white/85',
+                                    'shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_4px_14px_-4px_rgba(109,74,255,0.22)]',
+                                    'dark:border-[#8B6DFF]/30 dark:from-[#6D4AFF]/25 dark:via-[#6D4AFF]/15 dark:to-[#1e1b4b]/40',
+                                    'dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_6px_20px_-6px_rgba(109,74,255,0.45)]',
+                                  )}
+                                />
+                              )}
+
+                              {/* Left viscous liquid accent bar */}
+                              {isActive && !collapsed && (
+                                <motion.span
+                                  layoutId="sidebar-liquid-bar"
+                                  transition={
+                                    prefersReducedMotion
+                                      ? { duration: 0 }
+                                      : { type: 'spring', stiffness: 420, damping: 32 }
+                                  }
+                                  className="pointer-events-none absolute left-0 top-2 bottom-2 z-10 w-[3px] rounded-r-full bg-gradient-to-b from-[#6D4AFF] via-[#7C5CFF] to-[#4F46E5] shadow-[0_0_8px_rgba(109,74,255,0.45)]"
+                                />
+                              )}
+
+                              {/* Frosted glass icon slot with organic liquid violet bloom */}
+                              <motion.span
+                                animate={
+                                  isActive && !prefersReducedMotion
+                                    ? { scale: [0.94, 1.06, 1] }
+                                    : { scale: 1 }
+                                }
+                                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                                className={cn(
+                                  'relative z-10 grid h-8 w-8 shrink-0 place-items-center rounded-[10px] transition-all duration-200',
+                                  isActive
+                                    ? 'bg-gradient-to-br from-[#6D4AFF]/15 to-[#8B6DFF]/10 text-[#6D4AFF] ring-1 ring-[#6D4AFF]/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:from-[#6D4AFF]/35 dark:to-[#8B6DFF]/15 dark:text-[#DDD6FE] dark:ring-[#A78BFA]/40 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_0_14px_rgba(109,74,255,0.4)]'
+                                    : 'bg-transparent text-slate-500 group-hover:scale-[1.04] group-hover:bg-white/75 group-hover:text-slate-800 group-hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:text-slate-400 dark:group-hover:bg-white/[.08] dark:group-hover:text-white dark:group-hover:shadow-none',
+                                )}
+                              >
+                                <Icon
+                                  size={18}
+                                  strokeWidth={isActive ? 2 : 1.75}
+                                  className="shrink-0 transition-transform duration-200"
+                                />
+                              </motion.span>
+
+                              {!collapsed && (
+                                <span
+                                  className={cn(
+                                    'relative z-10 truncate text-[13px] tracking-[-0.01em] transition-colors',
+                                    isActive
+                                      ? 'font-semibold text-[#4C2CE5] dark:text-white'
+                                      : 'font-medium text-slate-600 group-hover:text-slate-900 dark:text-slate-300 dark:group-hover:text-white',
+                                  )}
+                                >
+                                  {label}
+                                </span>
+                              )}
+                              {badge != null && !collapsed && (
+                                <span className="relative z-10 ml-auto shrink-0 rounded-full bg-rose-500 px-[6px] py-px text-[9.5px] font-bold text-white shadow-xs">
+                                  {badge}
+                                </span>
+                              )}
+                              {badge != null && collapsed && (
+                                <span className="absolute right-1.5 top-1.5 z-20 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-slate-50 dark:ring-[#0b1020]" />
+                              )}
+                            </>
                           )}
-                        />
-                        {!collapsed && (
-                          <span
-                            className={cn(
-                              'truncate text-[13px] transition-colors',
-                              isActive ? 'font-semibold text-blue-700 dark:text-blue-100' : 'text-slate-600 group-hover:text-slate-900 dark:text-slate-300 dark:group-hover:text-slate-100',
-                            )}
-                          >
-                            {label}
-                          </span>
-                        )}
-                        {badge != null && !collapsed && (
-                          <span className="ml-auto shrink-0 rounded-full bg-red-500 px-[5px] py-px text-[9px] font-semibold text-white">
-                            {badge}
-                          </span>
-                        )}
-                        {badge != null && collapsed && (
-                          <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-red-500 ring-2 ring-white dark:ring-[#0c1220]" />
-                        )}
-                      </>
-                    )}
-                  </NavLink>
-                );
-              })}
-            </div>
-          );})}
+                        </NavLink>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </LayoutGroup>
         </nav>
 
-        {/* Footer — logged-in user + logout */}
-        <div className="border-t border-slate-200 px-[7px] py-2 dark:border-white/[.07]">
-          {/* Collapsed: centre the avatar on the rail so it lines up with the
-              nav icons and the theme/logout buttons, which use this same
-              `justify-center` + horizontal-padding pattern. */}
+        {/* Footer — logged-in user + sound toggle + theme + logout */}
+        <div className="relative z-10 border-t border-slate-200/80 px-2 py-2 dark:border-white/[.07]">
           <div className={cn(
-            'flex items-center gap-2 rounded-lg px-[3px] py-[5px]',
-            collapsed && 'justify-center gap-0 px-[7px]',
+            'flex items-center gap-2 rounded-xl px-1.5 py-1.5',
+            collapsed && 'justify-center gap-0 px-1.5',
           )}>
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-500 text-[10px] font-semibold text-white" title={displayName}>
+            <div
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#6D4AFF] to-blue-600 text-[10px] font-semibold text-white shadow-xs"
+              title={displayName}
+            >
               {initials}
             </div>
             {!collapsed && (
@@ -244,17 +313,35 @@ export function AppShell() {
             )}
           </div>
           <button
-            onClick={toggleTheme}
-            title={collapsed ? (dark ? 'Light mode' : 'Dark mode') : undefined}
+            type="button"
+            onClick={toggleSound}
+            title={soundEnabled ? 'Mute navigation tap sound' : 'Enable navigation tap sound'}
             className={cn(
-              'group mt-1 flex w-full items-center gap-2.5 rounded-lg px-[7px] py-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[.05] dark:hover:text-slate-200',
+              'group mt-1 flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-slate-500 transition-colors hover:bg-white/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[.05] dark:hover:text-slate-200',
               collapsed && 'justify-center',
             )}
           >
-            {dark ? <Sun size={19} className="shrink-0" /> : <Moon size={19} className="shrink-0" />}
-            {!collapsed && <span className="text-[13px]">{dark ? 'Light mode' : 'Dark mode'}</span>}
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg">
+              {soundEnabled ? <Volume2 size={17} strokeWidth={1.75} /> : <VolumeX size={17} strokeWidth={1.75} />}
+            </span>
+            {!collapsed && <span className="text-[12.5px] font-medium">{soundEnabled ? 'Tap sound on' : 'Tap sound off'}</span>}
           </button>
           <button
+            type="button"
+            onClick={toggleTheme}
+            title={collapsed ? (dark ? 'Light mode' : 'Dark mode') : undefined}
+            className={cn(
+              'group mt-px flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-slate-500 transition-colors hover:bg-white/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[.05] dark:hover:text-slate-200',
+              collapsed && 'justify-center',
+            )}
+          >
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg">
+              {dark ? <Sun size={17} strokeWidth={1.75} /> : <Moon size={17} strokeWidth={1.75} />}
+            </span>
+            {!collapsed && <span className="text-[12.5px] font-medium">{dark ? 'Light mode' : 'Dark mode'}</span>}
+          </button>
+          <button
+            type="button"
             // Clearing Redux alone is NOT a logout: App.tsx restores the session
             // on boot from tokenStore, so the stored JWT would sign the next
             // person back in on a refresh (a real risk on a shared terminal).
@@ -262,12 +349,14 @@ export function AppShell() {
             onClick={() => { authApi.logout(); dispatch(logout()); navigate('/login'); }}
             title={collapsed ? 'Logout' : undefined}
             className={cn(
-              'group mt-px flex w-full items-center gap-2.5 rounded-lg px-[7px] py-2 text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-500/10 dark:hover:text-red-400',
+              'group mt-px flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-slate-500 transition-colors hover:bg-rose-50/90 hover:text-rose-600 dark:text-slate-400 dark:hover:bg-rose-500/10 dark:hover:text-rose-400',
               collapsed && 'justify-center',
             )}
           >
-            <LogOut size={19} className="shrink-0" />
-            {!collapsed && <span className="text-[13px]">Logout</span>}
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg">
+              <LogOut size={17} strokeWidth={1.75} />
+            </span>
+            {!collapsed && <span className="text-[12.5px] font-medium">Logout</span>}
           </button>
         </div>
       </aside>

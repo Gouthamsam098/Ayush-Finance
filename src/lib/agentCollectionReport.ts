@@ -1,7 +1,16 @@
-import type { Collection, Customer, Loan } from '@/mock/DataContext';
+import type { Collection, Customer, Loan, LoanType } from '@/mock/DataContext';
 import { listRecoveryAgents } from '@/features/recovery/recoveryStore';
 import { resolveCollector } from '@/lib/collectionCollector';
 import { fmtDate, inr } from '@/lib/format';
+
+export type ReportTxSort = 'NEWEST' | 'OLDEST';
+
+function cmpCollectionDate(a: Collection, b: Collection, sort: ReportTxSort): number {
+  if (a.date !== b.date) {
+    return sort === 'NEWEST' ? (a.date < b.date ? 1 : -1) : (a.date < b.date ? -1 : 1);
+  }
+  return sort === 'NEWEST' ? b.id - a.id : a.id - b.id;
+}
 
 export interface AgentCollectionSummary {
   /** Stable group key (user id or normalized name). */
@@ -31,15 +40,21 @@ export function filterAgentCollections(
   collections: Collection[],
   loans: Loan[],
   customers: Customer[],
-  since: string,
+  from: string,
+  to: string,
   q: string,
+  loanType: LoanType | 'ALL' = 'ALL',
 ): Collection[] {
   const loanById = new Map(loans.map((l) => [l.id, l] as const));
   const nameById = new Map(customers.map((c) => [c.id, c.name] as const));
   const needle = q.trim().toLowerCase();
 
   let rows = collections.filter((c) => resolveCollector(c).type === 'RECOVERY_AGENT');
-  if (since) rows = rows.filter((c) => c.date >= since);
+  if (from) rows = rows.filter((c) => c.date >= from);
+  if (to) rows = rows.filter((c) => c.date <= to);
+  if (loanType !== 'ALL') {
+    rows = rows.filter((c) => loanById.get(c.loanId)?.type === loanType);
+  }
   if (!needle) return rows;
 
   return rows.filter((c) => {
@@ -55,6 +70,7 @@ export function filterAgentCollections(
 
 export function summarizeAgentsByCollections(
   receipts: Collection[],
+  txSort: ReportTxSort = 'NEWEST',
 ): AgentCollectionSummary[] {
   const users = listRecoveryAgents();
   const userById = new Map(users.map((u) => [u.id, u] as const));
@@ -111,11 +127,20 @@ export function summarizeAgentsByCollections(
       totalCollected,
       loansTouched: loanIds.size,
       lastDate,
-      receipts: [...list].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id),
+      receipts: [...list].sort((a, b) => cmpCollectionDate(a, b, txSort)),
     });
   }
 
-  return out.sort((a, b) => b.totalCollected - a.totalCollected || a.name.localeCompare(b.name));
+  return out.sort((a, b) => {
+    if (a.lastDate !== b.lastDate) {
+      if (!a.lastDate) return txSort === 'NEWEST' ? 1 : -1;
+      if (!b.lastDate) return txSort === 'NEWEST' ? -1 : 1;
+      return txSort === 'NEWEST'
+        ? (a.lastDate < b.lastDate ? 1 : -1)
+        : (a.lastDate < b.lastDate ? -1 : 1);
+    }
+    return a.name.localeCompare(b.name);
+  });
 }
 
 export interface AgentBuiltReport {
@@ -130,11 +155,14 @@ export function buildAgentCollectionReport(
   collections: Collection[],
   loans: Loan[],
   customers: Customer[],
-  since: string,
+  from: string,
+  to: string,
   q: string,
+  txSort: ReportTxSort = 'NEWEST',
+  loanType: LoanType | 'ALL' = 'ALL',
 ): AgentBuiltReport {
-  const receipts = filterAgentCollections(collections, loans, customers, since, q);
-  const summaries = summarizeAgentsByCollections(receipts);
+  const receipts = filterAgentCollections(collections, loans, customers, from, to, q, loanType);
+  const summaries = summarizeAgentsByCollections(receipts, txSort);
   const grandTotal = receipts.reduce((s, c) => s + c.amount, 0);
   const top = summaries[0];
 

@@ -957,83 +957,23 @@ export function LedgerDialog({ loan: loanProp, onClose, statementOnly = false, a
     //
     // Every download matches the on-screen Statement tab (Payment Schedule),
     // for all loan types — not the operational ledger table.
-    const { buildLedgerReportPDF, downloadPDF, fileNamePart } = await import('@/lib/pdfReport');
-    const loanColls = d.collections.filter((c) => c.loanId === loan.id);
-    const lastPay = loanColls.length
-      ? loanColls.reduce((a, b) => (b.id > a.id ? b : a))
-      : null;
-    // Interest-only schedules are funded by INTEREST payments only (same as StatementView).
+    const { downloadPDF, fileNamePart } = await import('@/lib/pdfReport');
+    const { buildStatementModel } = await import('@/lib/statement/statementModel');
+    const { buildStatementPDF } = await import('@/lib/statement/statementPdf');
+    const { readLoanTypeUpiMap } = await import('@/lib/loanTypeUpiStore');
     const scheduleCollected = interestOnly
-      ? loanColls.filter((c) => c.kind !== 'PRINCIPAL').reduce((s, c) => s + c.amount, 0)
+      ? d.collections.filter((c) => c.loanId === loan.id && c.kind !== 'PRINCIPAL').reduce((s, c) => s + c.amount, 0)
       : collected;
-    const sched = buildSchedule(loan, {
-      collected: scheduleCollected,
-      settlement: lastPay ? { amount: lastPay.amount, date: lastPay.date } : null,
-    });
-    const paidCount = instalment > 0 ? Math.floor(scheduleCollected / instalment) : 0;
-    // Same labels / figures as StatementView header + key-figure cards.
-    const stmtDeduction = emiLoan || interestOnly ? 0 : (loan.deduction ?? upfrontDeduction(loan.type, loan.interest));
-    const stmtNet = loan.disbursed ?? (emiLoan || interestOnly ? loan.principal : Math.max(0, loan.principal - stmtDeduction));
-    const tenureLabel = interestOnly
-      ? (loan.type === 'FLEXIBLE'
-        ? `${loan.numDays ?? 30} days / cycle`
-        : loan.type === 'DAILY_INTEREST'
-          ? 'Open-ended (daily)'
-          : 'Open-ended (monthly)')
-      : `${loan.numDays ?? sched.length} ${isDailyLoan(loan.type) ? 'days' : 'months'}`;
-    const freq = isDailyLoan(loan.type)
-      ? 'Daily'
-      : loan.type === 'DAILY_INTEREST'
-        ? 'Daily'
-        : loan.type === 'FLEXIBLE'
-          ? 'Flexible cycle'
-          : 'Monthly';
-    const instalmentLabel = interestOnly ? 'Interest / period' : emiLoan ? 'EMI' : 'Instalment';
-    const midStat = emiLoan
-      ? { label: 'Total payable', value: inr(loan.principal + loan.interest) }
-      : interestOnly
-        ? { label: 'Principal (fixed)', value: inr(loan.principal) }
-        : { label: 'Deduction (upfront)', value: inr(stmtDeduction) };
-    const doc = buildLedgerReportPDF({
-      loanNumber: loan.loanNumber,
-      documentTitle: 'Payment Schedule',
-      loanTypeLabel: `${LOAN_LABELS[loan.type]} · ${loan.loanNumber}`,
+    const model = buildStatementModel({
+      loan,
       customerName: cust?.name ?? '—',
       customerMobile: loan.contact || cust?.mobile || '—',
-      loanDate: fmtDate(loan.loanDate),
-      detailFields: [
-        { label: 'Customer', value: cust?.name ?? '—' },
-        { label: 'Loan Type', value: LOAN_LABELS[loan.type] },
-        { label: 'Loan Reference', value: loan.loanNumber },
-        { label: 'Loan Start Date', value: fmtDate(loan.loanDate) },
-        { label: 'Mobile', value: loan.contact || cust?.mobile || '—' },
-        { label: 'Frequency', value: `${freq} instalments` },
-        { label: 'Total Tenure', value: tenureLabel },
-        { label: 'Loan Amount', value: inr(loan.principal) },
-        { label: instalmentLabel, value: inr(instalment) },
-      ],
-      summary: [
-        { label: 'Disbursement date', value: fmtDate(loan.loanDate) },
-        midStat,
-        { label: emiLoan || interestOnly ? 'Disbursed' : 'Net disbursed', value: inr(stmtNet) },
-        { label: 'Interest', value: inr(loan.interest) },
-      ],
-      progress: interestOnly
-        ? { label: 'Periods paid', paid: paidCount, total: Math.max(sched.filter((r) => !r.settled).length, paidCount) }
-        : { label: 'Instalments paid', paid: paidCount, total: totalTerm },
-      tableTitle: 'Payment Schedule',
-      tableHead: ['Instl', 'Due Date', 'Opening', 'Instalment', 'Principal', 'Interest', 'Closing', 'Status'],
-      tableBody: sched.map((r) => [
-        r.sn,
-        fmtDate(r.dueDate),
-        inr(r.opening),
-        inr(r.instalment),
-        inr(r.principal),
-        inr(r.interest),
-        inr(r.closing),
-        r.settled ? 'Foreclosed' : r.sn <= paidCount ? 'Paid' : r.dueDate < todayISO() ? 'Overdue' : 'Due',
-      ]),
+      collections: d.collections,
+      collected: scheduleCollected,
+      outstanding: d.outstandingFor(loan),
+      loanTypeUpiMap: readLoanTypeUpiMap(),
     });
+    const doc = buildStatementPDF(model);
     // Customer name leads the filename so a folder of statements sorts and
     // searches by borrower; loan number + date keep it unique.
     const who = fileNamePart(cust?.name ?? '');

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowRight, Inbox, Search, type LucideIcon } from 'lucide-react';
+import { ArrowRight, Inbox, type LucideIcon } from 'lucide-react';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { inr } from '@/lib/format';
@@ -347,16 +348,15 @@ function ListSection({ list, open, valueTone }: { list: BreakdownList; open: boo
           <span className="ml-1.5 rounded-full bg-slate-100 px-1.5 py-px text-[10.5px] font-semibold text-muted dark:bg-white/[.06]">{list.rows.length}</span>
         </div>
         {searchable && (
-          <label className="relative w-full sm:w-56">
-            <span className="sr-only">Search {list.title.toLowerCase()}</span>
-            <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden />
-            <input
-              value={query}
-              onChange={(e) => { setQuery(e.target.value); setShown(PAGE); }}
-              placeholder={list.searchPlaceholder ?? 'Search'}
-              className="h-8 w-full rounded-lg border-[0.5px] border-slate-200 bg-transparent pl-8 pr-2.5 text-[12.5px] text-ink placeholder:text-muted focus:border-primary/50 focus:outline-none focus:ring-2 focus:ring-primary/20 dark:border-white/10"
-            />
-          </label>
+          <ExpandableSearch
+            value={query}
+            onChange={(v) => { setQuery(v); setShown(PAGE); }}
+            onClear={() => setShown(PAGE)}
+            size="sm"
+            expandedClassName="w-full sm:w-56"
+            placeholder={list.searchPlaceholder ?? 'Search'}
+            ariaLabel={`Search ${list.title.toLowerCase()}`}
+          />
         )}
       </div>
 

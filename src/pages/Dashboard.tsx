@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ComponentProps } from 'react';
+import { useMemo, useState, type ComponentProps } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import {
@@ -22,13 +22,14 @@ import { useInvestorCapitalVersion } from '@/lib/investments';
 import { buildSchedule } from '@/lib/loanSchedule';
 import { riskFor, RISK_PILL, AVATAR_TINT } from '@/lib/risk';
 import { WhatsAppIcon } from '@/components/ui/whatsapp-icon';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 import { OverdueLoansDialog, type OverdueLoanRow } from '@/components/dashboard/OverdueLoansDialog';
 import {
   KpiBreakdownDialog, type BreakdownLine, type BreakdownList, type BreakdownRow,
 } from '@/components/dashboard/KpiBreakdownDialog';
 import {
   Wallet, IndianRupee, TrendingUp, Menu, Landmark, PiggyBank, Banknote, Percent,
-  Phone, Eye, HandCoins, ArrowRight, Search, Receipt, FileDown, MoreVertical,
+  Phone, Eye, HandCoins, ArrowRight, Receipt, FileDown, MoreVertical,
 } from 'lucide-react';
 
 /** Whole calendar days between two YYYY-MM-DD dates (a − b). */
@@ -147,8 +148,6 @@ export default function Dashboard() {
   // content width; a permanently-open 208px input left the header wrapping onto
   // two lines on a laptop. Collapsed, the row breathes and the field is one
   // click away.
-  const [overdueSearchOpen, setOverdueSearchOpen] = useState(false);
-  const overdueSearchRef = useRef<HTMLInputElement>(null);
   // Full-list dialog — the card shows only the 6 worst, so this is the only
   // place loans 7+ are reachable from the dashboard.
   const [overdueAllOpen, setOverdueAllOpen] = useState(false);
@@ -1254,60 +1253,15 @@ export default function Dashboard() {
                   the search, and the dropdown cost ~130px of a header that has
                   to fit inside 7/10 of the content width). */}
               <div className="flex items-center gap-2">
-                {/* Expanding search: an icon until clicked, then a 208px field.
-                    One element throughout — the width transitions rather than
-                    the input mounting — so focus is never lost mid-animation
-                    and the header never reflows in a jump. */}
-                <div
-                  className={`flex h-9 items-center overflow-hidden rounded-xl border-[0.5px] transition-all duration-200 ${
-                    overdueSearchOpen
-                      ? 'w-52 gap-2 border-slate-200/80 bg-white px-3 focus-within:border-indigo-400 dark:border-white/[.08] dark:bg-surface'
-                      : 'w-9 border-transparent bg-transparent'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => { setOverdueSearchOpen(true); requestAnimationFrame(() => overdueSearchRef.current?.focus()); }}
-                    // Once open the glyph is decoration, not a control, and
-                    // must be inert: a click on it would blur the input, whose
-                    // onBlur collapses the field, which then races the refocus
-                    // above. Disabled also drops it from the tab order.
-                    disabled={overdueSearchOpen}
-                    aria-label="Search overdue loans"
-                    aria-expanded={overdueSearchOpen}
-                    title="Search"
-                    className={`grid shrink-0 place-items-center text-muted transition-colors ${
-                      overdueSearchOpen
-                        ? 'h-9 w-4 cursor-default text-slate-400'
-                        : 'h-full w-full rounded-xl hover:bg-slate-100 hover:text-ink dark:hover:bg-white/[.08]'
-                    }`}
-                  >
-                    <Search size={15} />
-                  </button>
-                  {/* flex-1 in a w-9 box that the button already fills leaves
-                      the input at 0px when collapsed — no extra state needed to
-                      hide it, and overflow-hidden clips the caret. */}
-                  <input
-                    ref={overdueSearchRef}
-                    value={overdueQuery}
-                    onChange={(e) => setOverdueQuery(e.target.value)}
-                    // Collapse only when it is empty: closing on a live query
-                    // would silently un-filter the table behind the user.
-                    onBlur={() => { if (!overdueQuery.trim()) setOverdueSearchOpen(false); }}
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Escape') return;
-                      // Stop the card's Escape here — otherwise it would also
-                      // reach any dialog above and close that too.
-                      e.stopPropagation();
-                      setOverdueQuery('');
-                      setOverdueSearchOpen(false);
-                    }}
-                    placeholder="Search customer, loan…"
-                    tabIndex={overdueSearchOpen ? 0 : -1}
-                    aria-hidden={!overdueSearchOpen}
-                    className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-muted"
-                  />
-                </div>
+                <ExpandableSearch
+                  value={overdueQuery}
+                  onChange={setOverdueQuery}
+                  variant="ghost"
+                  expandedClassName="w-52"
+                  placeholder="Search customer, loan…"
+                  ariaLabel="Search overdue loans"
+                  inputClassName="text-[13px]"
+                />
                 {/* Opens the full paginated list. The card is a top-6 triage
                     preview, so this is how the rest of the book is reached —
                     the Loans page is still one click away from the sidebar, and

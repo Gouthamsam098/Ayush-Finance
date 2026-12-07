@@ -8,6 +8,7 @@ import { Select } from '@/components/ui/select';
 import { Dialog } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { StatCard } from '@/components/ui/stat-card';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 import { useToast } from '@/components/ui/toast';
 import { PageHeader, HeaderPrimaryButton } from '@/components/layout/PageHeader';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -26,7 +27,7 @@ import {
   type Investment, type InvestorPayout, type PayoutFrequency, type PayMode,
 } from '@/lib/investments';
 import {
-  Plus, Landmark, TrendingDown, AlertTriangle, Search, ChevronRight, Phone, Wallet,
+  Plus, Landmark, TrendingDown, AlertTriangle, ChevronRight, Phone, Wallet,
   HandCoins, CheckCircle2, Inbox, Banknote, Smartphone, ScrollText, Pencil, Trash2, CalendarClock,
   PiggyBank,
 } from 'lucide-react';
@@ -561,15 +562,14 @@ export default function Investments() {
               );
             })}
           </div>
-          <div className="flex w-full items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/10 sm:w-64 dark:border-white/[.07] dark:bg-surface">
-            <Search size={16} className="shrink-0 text-slate-400" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search investor, code, mobile…"
-              className="w-full bg-transparent text-[14px] text-ink outline-none placeholder:text-muted"
-            />
-          </div>
+          <ExpandableSearch
+            value={query}
+            onChange={setQuery}
+            placeholder="Search investor, code, mobile…"
+            ariaLabel="Search investors"
+            expandedClassName="w-full sm:w-64"
+            inputClassName="text-[14px]"
+          />
         </div>
 
         {/* Register */}

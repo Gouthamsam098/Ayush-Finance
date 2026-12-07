@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useMotionTemplate, useMotionValue, useReducedMotion } from 'framer-motion';
 import { useData, LOAN_LABELS, type Customer } from '@/mock/DataContext';
 import { cashDisbursedFor } from '@/lib/funds';
 import { Badge } from '@/components/ui/badge';
@@ -34,11 +35,13 @@ import {
 import {
   FilterCard, SegGroup, Seg, ToggleRow, NumFilterRow, CityPill, MatchPreview, drawerSelectCls,
 } from '@/components/ui/filter-kit';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 import {
-  Search, Plus, Eye, Pencil, Trash2, Download, Users,
+  Plus, Eye, Pencil, Trash2, Download, Users,
   FileText, AlertTriangle, AlertCircle, Clock, IndianRupee,
   User, MapPin, ShieldCheck, Upload, SlidersHorizontal, Activity,
   CreditCard, Check, X, Car, Home, RotateCcw, ChevronLeft, ChevronRight, ChevronDown,
+  Phone, ArrowUpRight, Wallet, Layers,
 } from 'lucide-react';
 
 type FormState = Partial<Customer>;
@@ -128,7 +131,6 @@ export default function Customers() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [filterOpen, setFilterOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [form, setForm] = useState<FormState | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
   // In-flight flag for the save round-trip (create also uploads documents).
@@ -538,148 +540,250 @@ export default function Customers() {
         }
       />
 
-      {/* Body */}
-      <div className="page-content-shell flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-        {/* Toolbar — result count + chips on the left, search/filter on the right */}
-        <div className="flex w-full min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-          {/* Left: count + real chips */}
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="text-[14px] text-muted">
-              Showing <strong className="font-semibold text-ink">{filtered.length}</strong> customer{filtered.length === 1 ? '' : 's'}
-            </span>
-            {overdueCustomers.length > 0 && (
-              <MetaTag tone="danger" icon={<AlertCircle size={13} />}>{overdueCustomers.length} overdue</MetaTag>
-            )}
-            {pendingKycCustomers.length > 0 && (
-              <MetaTag tone="warn" icon={<Clock size={13} />}>{pendingKycCustomers.length} pending KYC</MetaTag>
-            )}
-            <MetaTag tone="info" icon={<Users size={13} />}>{activeCustomers} active</MetaTag>
-            <MetaTag icon={<IndianRupee size={13} />}>{inrShort(totalOutstanding)} outstanding</MetaTag>
-          </div>
+      {/* Body — subtle ambient mesh canvas for glassmorphism */}
+      <div className="page-content-shell relative isolate flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-clip">
+        {/* Soft ambient orbs — subtle depth behind glass without hurting scan speed */}
+        <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden" aria-hidden>
+          <div className="absolute -top-24 left-[8%] h-72 w-72 rounded-full bg-[#6D4AFF]/[.06] blur-3xl dark:bg-[#6D4AFF]/[.12]" />
+          <div className="absolute top-1/3 right-[6%] h-80 w-80 rounded-full bg-emerald-500/[.045] blur-3xl dark:bg-emerald-500/[.07]" />
+          <div className="absolute bottom-0 left-1/3 h-64 w-64 rounded-full bg-blue-500/[.045] blur-3xl dark:bg-blue-500/[.08]" />
+        </div>
 
-          {/* Right: compact search + filters */}
-          <div className="flex w-full min-w-0 items-center justify-end gap-2 sm:w-auto">
-            {/* Expandable search */}
-            <div
-              className={`flex min-w-0 items-center gap-2 rounded-lg border-[0.5px] transition-all duration-200 focus-within:border-blue-500 ${
-                searchOpen || q
-                  ? 'w-full max-w-[14rem] border-slate-200/70 bg-white px-3 py-2.5 dark:border-white/[.06] dark:bg-surface sm:w-56'
-                  : 'w-9 shrink-0 justify-center border-transparent'
-              }`}
-            >
-              <button
-                onClick={() => setSearchOpen((o) => !o)}
-                aria-label="Search"
-                className={`shrink-0 ${searchOpen || q ? 'text-muted' : 'grid h-9 w-9 place-items-center rounded-lg border-[0.5px] border-slate-200/70 bg-white text-ink/70 hover:bg-slate-50 dark:border-white/[.06] dark:bg-surface dark:hover:bg-white/[.03]'}`}
+        {/* Interactive Glass KPI Strip — every tile is real data & clickable to filter */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <GlassKpiTile
+            label="Total Customers"
+            value={String(totalCustomers)}
+            hint={`${filtered.length} shown`}
+            icon={<Users size={16} />}
+            tone="primary"
+            active={!filtersActive}
+            delay={0}
+            onClick={resetFilters}
+          />
+          <GlassKpiTile
+            label="Active Accounts"
+            value={String(activeCustomers)}
+            hint={totalCustomers > 0 ? `${Math.round((activeCustomers / totalCustomers) * 100)}% of base` : 'No accounts'}
+            icon={<Activity size={16} />}
+            tone="success"
+            active={filters.status === 'ACTIVE' && !filters.overdueOnly}
+            delay={0.05}
+            onClick={() => {
+              setFilters((f) => ({
+                ...f,
+                status: f.status === 'ACTIVE' ? '' : 'ACTIVE',
+                overdueOnly: false,
+              }));
+              setPage(1);
+            }}
+          />
+          <GlassKpiTile
+            label="Total Outstanding"
+            value={inrShort(totalOutstanding)}
+            hint={totalOutstanding > 0 ? inr(totalOutstanding) : 'All settled'}
+            icon={<IndianRupee size={16} />}
+            tone="neutral"
+            delay={0.1}
+          />
+          <GlassKpiTile
+            label={overdueCustomers.length > 0 ? 'Overdue Accounts' : 'Pending KYC'}
+            value={String(overdueCustomers.length > 0 ? overdueCustomers.length : pendingKycCustomers.length)}
+            hint={
+              overdueCustomers.length > 0 && pendingKycCustomers.length > 0
+                ? `${pendingKycCustomers.length} pending KYC`
+                : overdueCustomers.length > 0
+                  ? 'Needs follow-up'
+                  : pendingKycCustomers.length > 0
+                    ? 'Awaiting verification'
+                    : 'All accounts healthy'
+            }
+            icon={overdueCustomers.length > 0 ? <AlertCircle size={16} /> : <Clock size={16} />}
+            tone={overdueCustomers.length > 0 ? 'danger' : pendingKycCustomers.length > 0 ? 'warning' : 'success'}
+            active={overdueCustomers.length > 0 ? filters.overdueOnly : filters.kyc === 'PENDING'}
+            delay={0.15}
+            onClick={() => {
+              if (overdueCustomers.length > 0) {
+                setFilters((f) => ({ ...f, overdueOnly: !f.overdueOnly }));
+              } else if (pendingKycCustomers.length > 0) {
+                setFilters((f) => ({ ...f, kyc: f.kyc === 'PENDING' ? '' : 'PENDING' }));
+              }
+              setPage(1);
+            }}
+          />
+        </div>
+
+        {/* Frosted Glass Command Toolbar — always-ready search + quick pills + Filters drawer */}
+        <div className="flex w-full min-w-0 flex-col gap-3 rounded-2xl border border-slate-200/70 bg-surface/75 p-3 shadow-[0_8px_30px_-16px_rgba(15,23,42,0.12)] backdrop-blur-xl dark:border-white/[.08] dark:bg-surface/60 dark:shadow-[0_12px_36px_-18px_rgba(0,0,0,0.65)] lg:flex-row lg:items-center lg:gap-3">
+          <ExpandableSearch
+            value={q}
+            onChange={(v) => { setQ(v); setPage(1); }}
+            onClear={() => setPage(1)}
+            onEscape={() => setPage(1)}
+            size="md"
+            expandedClassName="w-[min(100%,18rem)] sm:w-72"
+            placeholder="Name, code, mobile…"
+            ariaLabel="Search customers by name, code, mobile or email"
+            inputClassName="text-[13.5px]"
+          />
+
+          {/* Quick segment pills + Filters — stays compact; search expands beside, not over, this row */}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 lg:justify-end">
+            <div className="flex items-center gap-1 rounded-xl border border-slate-200/70 bg-surface2/70 p-1 dark:border-white/[.07] dark:bg-white/[.03]">
+              <QuickFilterPill
+                active={!filters.status && !filters.overdueOnly && !filters.kyc}
+                onClick={() => {
+                  setFilters((f) => ({ ...f, status: '', overdueOnly: false, kyc: '' }));
+                  setPage(1);
+                }}
               >
-                <Search size={18} />
-              </button>
-              {(searchOpen || q) && (
-                <>
-                  <input
-                    autoFocus
-                    value={q}
-                    onChange={(e) => { setQ(e.target.value); setPage(1); }}
-                    placeholder="Search customers…"
-                    className="w-full bg-transparent text-[14px] text-ink outline-none placeholder:text-muted"
-                  />
-                  {q && (
-                    <button onClick={() => { setQ(''); setPage(1); }} aria-label="Clear search" className="shrink-0 text-muted hover:text-ink">
-                      <X size={15} />
-                    </button>
-                  )}
-                </>
-              )}
+                All
+              </QuickFilterPill>
+              <QuickFilterPill
+                active={filters.status === 'ACTIVE' && !filters.overdueOnly}
+                tone="success"
+                onClick={() => {
+                  setFilters((f) => ({
+                    ...f,
+                    status: f.status === 'ACTIVE' ? '' : 'ACTIVE',
+                    overdueOnly: false,
+                  }));
+                  setPage(1);
+                }}
+              >
+                Active
+              </QuickFilterPill>
+              <QuickFilterPill
+                active={filters.overdueOnly}
+                tone="danger"
+                count={overdueCustomers.length}
+                onClick={() => {
+                  setFilters((f) => ({ ...f, overdueOnly: !f.overdueOnly }));
+                  setPage(1);
+                }}
+              >
+                Overdue
+              </QuickFilterPill>
+              <QuickFilterPill
+                active={filters.kyc === 'PENDING'}
+                tone="warning"
+                count={pendingKycCustomers.length}
+                onClick={() => {
+                  setFilters((f) => ({ ...f, kyc: f.kyc === 'PENDING' ? '' : 'PENDING' }));
+                  setPage(1);
+                }}
+              >
+                Pending KYC
+              </QuickFilterPill>
             </div>
 
             <button
+              type="button"
               onClick={openFilters}
-              className={`relative inline-flex items-center gap-2 rounded-lg border-[0.5px] px-4 py-2.5 text-[14px] font-semibold transition-colors ${
+              className={cn(
+                'relative inline-flex h-10 items-center gap-2 rounded-xl border px-3.5 text-[13px] font-semibold transition-all',
                 activeFilterCount > 0
-                  ? 'border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-400/40 dark:bg-blue-500/15 dark:text-blue-300'
-                  : 'border-slate-200/70 bg-white text-ink/80 hover:bg-slate-50 dark:border-white/[.06] dark:bg-surface dark:hover:bg-white/[.03]'
-              }`}
+                  ? 'border-primary/40 bg-primary/10 text-primary shadow-sm dark:border-primary/40 dark:bg-primary/15 dark:text-blue-300'
+                  : 'border-slate-200/80 bg-surface/90 text-ink/85 hover:border-slate-300 hover:bg-surface dark:border-white/[.08] dark:bg-white/[.04] dark:hover:bg-white/[.08]',
+              )}
             >
-              <SlidersHorizontal size={16} /> Filters
+              <SlidersHorizontal size={15} />
+              <span>Filters</span>
               {activeFilterCount > 0 && (
-                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-500 px-1.5 text-[11px] font-bold text-white">
+                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-bold text-white">
                   {activeFilterCount}
                 </span>
               )}
             </button>
+
             {filtersActive && (
               <button
+                type="button"
                 onClick={resetFilters}
                 title="Reset all filters"
-                className="grid h-[42px] w-[42px] place-items-center rounded-lg border-[0.5px] border-slate-200/70 bg-white text-muted transition-colors hover:bg-slate-50 dark:border-white/[.06] dark:bg-surface dark:hover:bg-white/[.03]"
+                className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200/80 bg-surface/90 text-muted transition-colors hover:border-slate-300 hover:text-ink dark:border-white/[.08] dark:bg-white/[.04] dark:hover:bg-white/[.08]"
               >
-                <RotateCcw size={16} />
+                <RotateCcw size={15} />
               </button>
             )}
           </div>
         </div>
 
-        {/* Customer register — premium cards at every breakpoint. */}
-        <div className="flex min-h-0 flex-1 flex-col gap-3">
+        {/* Customer register — premium glassmorphic cards at every breakpoint */}
+        <div className="flex min-h-0 flex-1 flex-col gap-4">
           {rows.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-slate-200/90 bg-white px-6 py-16 text-center shadow-card dark:border-white/[.07] dark:bg-surface">
-              <div className="mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-blue-50 text-blue-500 dark:bg-blue-500/15">
-                <Users size={26} />
+            <div className="flex flex-1 flex-col items-center justify-center rounded-3xl border border-slate-200/75 bg-surface/75 px-6 py-20 text-center shadow-card backdrop-blur-xl dark:border-white/[.08] dark:bg-surface/60">
+              <div className="mb-4 grid h-16 w-16 place-items-center rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/15 to-blue-400/10 text-primary shadow-soft">
+                <Users size={28} />
               </div>
-              <h3 className="text-base font-semibold text-ink">
+              <h3 className="font-display text-lg font-bold tracking-tight text-ink">
                 {filtersActive ? 'No matching customers' : 'No customers yet'}
               </h3>
-              <p className="mt-1 max-w-xs text-sm text-muted">
-                {filtersActive ? 'Try adjusting your search or filters.' : 'Add your first customer to get started.'}
+              <p className="mt-1.5 max-w-sm text-sm text-muted">
+                {filtersActive
+                  ? 'Try adjusting your search query or clearing active filters to see more profiles.'
+                  : 'Add your first borrower profile to start managing KYC and loan accounts.'}
               </p>
-              {!filtersActive && canEdit('Customers') && (
-                <Button onClick={openAdd} className="mt-5 !min-h-[44px]"><Plus size={16} /> Add first customer</Button>
-              )}
+              <div className="mt-6 flex items-center gap-2.5">
+                {filtersActive && (
+                  <Button variant="ghost" onClick={resetFilters} className="!min-h-[42px]">
+                    <RotateCcw size={15} /> Reset filters
+                  </Button>
+                )}
+                {!filtersActive && canEdit('Customers') && (
+                  <Button onClick={openAdd} className="!min-h-[44px]">
+                    <Plus size={16} /> Add first customer
+                  </Button>
+                )}
+              </div>
             </div>
           ) : (
-            <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3 [&>*]:min-w-0">
-                {rows.map((c, idx) => {
-                  const cLoans = loansOf(c.id);
-                  const activeLoans = cLoans.filter((l) => l.status === 'ACTIVE');
-                  const outstanding = cLoans.reduce((s, l) => s + d.outstandingFor(l), 0);
-                  const given = cLoans.reduce((s, l) => s + cashDisbursedFor(l), 0);
-                  const hasOverdue = customerIsOverdue(cLoans);
-                  const activeLoan = cLoans.some((l) => l.status === 'ACTIVE');
-                  return (
-                    <CustomerCard
-                      key={c.id}
-                      customer={c}
-                      outstanding={outstanding}
-                      given={given}
-                      loanCount={cLoans.length}
-                      activeLoanCount={activeLoans.length}
-                      kyc={kycOf(c)}
-                      hasOverdue={hasOverdue}
-                      activeLoan={activeLoan}
-                      delay={Math.min(idx, 8) * 40}
-                      canEdit={canEdit('Customers')}
-                      onView={() => setView(c)}
-                      onEdit={() => openEdit(c)}
-                      onDelete={() => setConfirm(c)}
-                    />
-                  );
-                })}
+            <div className="min-h-0 flex-1 overflow-y-auto pb-2 pt-1 pr-0.5">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 [&>*]:min-w-0">
+                <AnimatePresence mode="popLayout">
+                  {rows.map((c, idx) => {
+                    const cLoans = loansOf(c.id);
+                    const activeLoans = cLoans.filter((l) => l.status === 'ACTIVE');
+                    const outstanding = cLoans.reduce((s, l) => s + d.outstandingFor(l), 0);
+                    const given = cLoans.reduce((s, l) => s + cashDisbursedFor(l), 0);
+                    const hasOverdue = customerIsOverdue(cLoans);
+                    const activeLoan = cLoans.some((l) => l.status === 'ACTIVE');
+                    return (
+                      <CustomerCard
+                        key={c.id}
+                        customer={c}
+                        outstanding={outstanding}
+                        given={given}
+                        loanCount={cLoans.length}
+                        activeLoanCount={activeLoans.length}
+                        kyc={kycOf(c)}
+                        hasOverdue={hasOverdue}
+                        activeLoan={activeLoan}
+                        delay={Math.min(idx, 8) * 40}
+                        canEdit={canEdit('Customers')}
+                        onView={() => setView(c)}
+                        onEdit={() => openEdit(c)}
+                        onDelete={() => setConfirm(c)}
+                      />
+                    );
+                  })}
+                </AnimatePresence>
               </div>
             </div>
           )}
 
-        {filtered.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-[0.5px] border-slate-200/70 bg-slate-50 px-5 py-3.5 dark:border-white/[.06] dark:bg-white/[.02]">
-              <p className="text-[14px] text-muted">
-                Showing <span className="font-semibold text-ink">{(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filtered.length)}</span> of{' '}
-                <span className="font-semibold text-ink">{filtered.length}</span> customers
+          {filtered.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/70 bg-surface/75 px-5 py-3.5 shadow-sm backdrop-blur-xl dark:border-white/[.08] dark:bg-surface/60">
+              <p className="text-[13.5px] text-muted">
+                Showing <span className="font-semibold tabular-nums text-ink">{(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filtered.length)}</span> of{' '}
+                <span className="font-semibold tabular-nums text-ink">{filtered.length}</span> customers
               </p>
               <div className="flex items-center gap-1.5">
                 <button
+                  type="button"
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
                   disabled={currentPage === 1}
-                  className="grid h-9 w-9 place-items-center rounded-lg border-[0.5px] border-slate-200 bg-white text-muted transition-colors hover:bg-slate-50 disabled:opacity-40 dark:border-white/10 dark:bg-white/5"
+                  className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200/80 bg-surface/90 text-muted transition-colors hover:bg-surface2 hover:text-ink disabled:opacity-40 dark:border-white/10 dark:bg-white/[.05] dark:hover:bg-white/10"
                 >
                   <ChevronLeft size={16} />
                 </button>
@@ -688,22 +792,25 @@ export default function Customers() {
                     <span key={`e${idx}`} className="px-1 text-muted">…</span>
                   ) : (
                     <button
+                      type="button"
                       key={p}
                       onClick={() => setPage(p as number)}
-                      className={`grid h-9 min-w-9 place-items-center rounded-lg px-2.5 text-[14px] font-semibold transition-colors ${
+                      className={cn(
+                        'grid h-9 min-w-9 place-items-center rounded-xl px-2.5 text-[13.5px] font-semibold tabular-nums transition-all',
                         p === currentPage
-                          ? 'bg-blue-500 text-white shadow-sm shadow-blue-500/30'
-                          : 'border-[0.5px] border-slate-200 bg-white text-ink/70 hover:bg-slate-50 dark:border-white/10 dark:bg-white/5'
-                      }`}
+                          ? 'bg-primary text-white shadow-sm shadow-primary/30'
+                          : 'border border-slate-200/80 bg-surface/90 text-ink/75 hover:bg-surface2 dark:border-white/10 dark:bg-white/[.05] dark:hover:bg-white/10',
+                      )}
                     >
                       {p}
                     </button>
                   ),
                 )}
                 <button
+                  type="button"
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                   disabled={currentPage === totalPages}
-                  className="grid h-9 w-9 place-items-center rounded-lg border-[0.5px] border-slate-200 bg-white text-muted transition-colors hover:bg-slate-50 disabled:opacity-40 dark:border-white/10 dark:bg-white/5"
+                  className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200/80 bg-surface/90 text-muted transition-colors hover:bg-surface2 hover:text-ink disabled:opacity-40 dark:border-white/10 dark:bg-white/[.05] dark:hover:bg-white/10"
                 >
                   <ChevronRight size={16} />
                 </button>
@@ -711,7 +818,7 @@ export default function Customers() {
                   <select
                     value={pageSize}
                     onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
-                    className="h-9 appearance-none rounded-lg border-[0.5px] border-slate-200 bg-white pl-2.5 pr-8 text-[14px] text-muted outline-none [color-scheme:light] dark:border-white/10 dark:bg-white/5 dark:[color-scheme:dark]"
+                    className="h-9 appearance-none rounded-xl border border-slate-200/80 bg-surface/90 pl-3 pr-8 text-[13px] font-medium text-muted outline-none [color-scheme:light] dark:border-white/10 dark:bg-white/[.05] dark:[color-scheme:dark]"
                   >
                     {PAGE_SIZE_OPTIONS.map((n) => (
                       <option key={n} value={n} style={{ backgroundColor: 'rgb(var(--surface))', color: 'rgb(var(--ink))' }}>{n} / page</option>
@@ -722,7 +829,7 @@ export default function Customers() {
               </div>
             </div>
           )}
-      </div>
+        </div>
       </div>
 
       {/* Add / Edit — right-side slide-over */}
@@ -1053,39 +1160,80 @@ export default function Customers() {
 
       {/* View detail */}
       <Dialog open={!!view} onClose={() => setView(null)} title={view?.name ?? ''} subtitle={view?.code} wide>
-        {view && (
-          <div className="space-y-5">
-            <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
-              {([['Mobile', view.mobile], ['Alt. mobile', view.altMobile], ['Occupation', view.occupation],
-                 ['Monthly income', view.monthlyIncome ? inr(view.monthlyIncome) : undefined], ['City', view.city], ['State', view.state],
-                 ['Pincode', view.pincode], ['Reference', view.referenceName], ['Ref. mobile', view.referenceMobile],
-                 ['Address', view.address], ['Since', fmtDate(view.createdAt)]] as [string, string | undefined][])
-                .map(([k, v]) => (
-                  <div key={k}><div className="text-[11px] uppercase tracking-wide text-slate-600">{k}</div><div className="font-medium">{v || '—'}</div></div>
-                ))}
-            </div>
-            <div>
-              {(() => {
-                // View card shows ACTIVE loans only — closed loans are hidden here.
-                const activeLoans = loansOf(view.id).filter((l) => l.status === 'ACTIVE');
-                return (
-                  <>
-                    <div className="mb-2 text-sm font-semibold">Loans ({activeLoans.length})</div>
-                    <div className="space-y-2">
-                      {activeLoans.map((l) => (
-                        <div key={l.id} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2.5 text-sm hover:bg-slate-50">
-                          <div className="flex items-center gap-2"><span className="font-mono text-xs text-slate-600">{l.loanNumber}</span><Badge tone="info">{LOAN_LABELS[l.type]}</Badge></div>
-                          <div className="flex items-center gap-4"><span className="text-slate-600">{inr(l.principal)}</span><span className="font-semibold">Out: {inr(d.outstandingFor(l))}</span></div>
-                        </div>
-                      ))}
-                      {activeLoans.length === 0 && <p className="text-sm text-slate-600">No active loans.</p>}
+        {view && (() => {
+          const viewLoans = loansOf(view.id);
+          const activeLoans = viewLoans.filter((l) => l.status === 'ACTIVE');
+          const viewOutstanding = viewLoans.reduce((s, l) => s + d.outstandingFor(l), 0);
+          const viewGiven = viewLoans.reduce((s, l) => s + cashDisbursedFor(l), 0);
+          const viewOverdue = customerIsOverdue(viewLoans);
+          return (
+            <div className="space-y-5">
+              {/* Frosted summary hero inside detail modal */}
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/70 bg-surface2/80 p-4 backdrop-blur-md dark:border-white/[.08] dark:bg-white/[.03]">
+                <div className="flex items-center gap-3.5">
+                  <CustomerAvatar
+                    customerId={view.id}
+                    name={view.name}
+                    className="h-12 w-12 rounded-2xl text-[14px] ring-2 ring-white/70 shadow-sm dark:ring-white/10"
+                  />
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge overdue={viewOverdue} active={activeLoans.length > 0} />
+                      <KycBadge status={kycOf(view)} />
                     </div>
-                  </>
-                );
-              })()}
+                    <p className="mt-1 text-xs text-muted">
+                      Member since <span className="font-medium text-ink">{fmtDate(view.createdAt)}</span>
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-5">
+                  <div className="text-right">
+                    <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted">Disbursed</div>
+                    <div className="font-display text-lg font-bold tabular-nums text-ink">{inr(viewGiven)}</div>
+                  </div>
+                  <div className="h-8 w-px bg-slate-200 dark:bg-white/10" />
+                  <div className="text-right">
+                    <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted">Outstanding</div>
+                    <div className={cn('font-display text-lg font-bold tabular-nums', viewOverdue && viewOutstanding > 0 ? 'text-danger' : 'text-ink')}>
+                      {inr(viewOutstanding)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-x-6 gap-y-3.5 text-sm sm:grid-cols-3">
+                {([['Mobile', view.mobile], ['Alt. mobile', view.altMobile], ['Occupation', view.occupation],
+                   ['Monthly income', view.monthlyIncome ? inr(view.monthlyIncome) : undefined], ['City', view.city], ['State', view.state],
+                   ['Pincode', view.pincode], ['Reference', view.referenceName], ['Ref. mobile', view.referenceMobile],
+                   ['Address', view.address], ['Email', view.email]] as [string, string | undefined][])
+                  .map(([k, v]) => (
+                    <div key={k}>
+                      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">{k}</div>
+                      <div className="mt-0.5 font-medium text-ink">{v || '—'}</div>
+                    </div>
+                  ))}
+              </div>
+              <div>
+                <div className="mb-2.5 text-sm font-semibold text-ink">Active Loans ({activeLoans.length})</div>
+                <div className="space-y-2">
+                  {activeLoans.map((l) => (
+                    <div key={l.id} className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-surface2/50 px-3.5 py-2.5 text-sm transition-colors hover:bg-surface2 dark:border-white/[.08] dark:bg-white/[.03] dark:hover:bg-white/[.05]">
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-mono text-xs font-medium text-muted">{l.loanNumber}</span>
+                        <Badge tone="info">{LOAN_LABELS[l.type]}</Badge>
+                      </div>
+                      <div className="flex items-center gap-4 tabular-nums">
+                        <span className="text-muted">{inr(l.principal)}</span>
+                        <span className="font-semibold text-ink">Out: {inr(d.outstandingFor(l))}</span>
+                      </div>
+                    </div>
+                  ))}
+                  {activeLoans.length === 0 && <p className="text-sm text-muted">No active loans.</p>}
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </Dialog>
 
       {/* Delete confirm */}
@@ -1126,19 +1274,142 @@ export default function Customers() {
   );
 }
 
-// ─────────────── meta chip ───────────────
-type MetaTone = 'danger' | 'warn' | 'info' | 'neutral';
-const metaToneCls: Record<MetaTone, string> = {
-  danger: 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-300',
-  warn: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300',
-  info: 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/25 dark:bg-blue-500/10 dark:text-blue-300',
-  neutral: 'border-slate-200/70 bg-white text-ink/70 dark:border-white/[.06] dark:bg-surface',
+// ─────────────── glass KPI tile & quick filter pills ───────────────
+type KpiTone = 'primary' | 'success' | 'warning' | 'danger' | 'neutral';
+const kpiToneStyles: Record<KpiTone, { icon: string; ring: string; glow: string }> = {
+  primary: {
+    icon: 'bg-[#EDE9FE] text-[#6D4AFF] dark:bg-[#6D4AFF]/20 dark:text-[#C4B5FD]',
+    ring: 'border-[#6D4AFF]/45 ring-2 ring-[#6D4AFF]/15 dark:border-[#8B6DFF]/50 dark:ring-[#6D4AFF]/20',
+    glow: 'from-[#6D4AFF]/15 to-transparent',
+  },
+  success: {
+    icon: 'bg-emerald-500/15 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300',
+    ring: 'border-emerald-500/45 ring-2 ring-emerald-500/15 dark:border-emerald-400/45 dark:ring-emerald-400/15',
+    glow: 'from-emerald-500/15 to-transparent',
+  },
+  warning: {
+    icon: 'bg-amber-500/15 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300',
+    ring: 'border-amber-500/45 ring-2 ring-amber-500/15 dark:border-amber-400/45 dark:ring-amber-400/15',
+    glow: 'from-amber-500/15 to-transparent',
+  },
+  danger: {
+    icon: 'bg-rose-500/15 text-rose-600 dark:bg-rose-400/15 dark:text-rose-300',
+    ring: 'border-rose-500/45 ring-2 ring-rose-500/15 dark:border-rose-400/45 dark:ring-rose-400/15',
+    glow: 'from-rose-500/15 to-transparent',
+  },
+  neutral: {
+    icon: 'bg-slate-500/10 text-ink/75 dark:bg-white/10 dark:text-ink/85',
+    ring: 'border-slate-300/80 ring-2 ring-slate-300/20 dark:border-white/20 dark:ring-white/10',
+    glow: 'from-slate-400/10 to-transparent',
+  },
 };
-function MetaTag({ tone = 'neutral', icon, children }: { tone?: MetaTone; icon?: React.ReactNode; children: React.ReactNode }) {
+
+function GlassKpiTile({
+  label,
+  value,
+  hint,
+  icon,
+  tone = 'neutral',
+  active = false,
+  delay = 0,
+  onClick,
+}: {
+  label: string;
+  value: string;
+  hint: string;
+  icon: React.ReactNode;
+  tone?: KpiTone;
+  active?: boolean;
+  delay?: number;
+  onClick?: () => void;
+}) {
+  const prefersReducedMotion = useReducedMotion();
+  const styles = kpiToneStyles[tone];
+  const Comp = onClick ? motion.button : motion.div;
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border-[0.5px] px-3 py-1.5 text-[12px] font-semibold ${metaToneCls[tone]}`}>
-      {icon}{children}
-    </span>
+    <Comp
+      {...(onClick ? { type: 'button' as const, onClick } : {})}
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 12, scale: 0.98 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={
+        prefersReducedMotion
+          ? { duration: 0 }
+          : { type: 'spring', stiffness: 360, damping: 28, delay }
+      }
+      whileHover={onClick && !prefersReducedMotion ? { y: -3, scale: 1.01 } : undefined}
+      whileTap={onClick && !prefersReducedMotion ? { scale: 0.985 } : undefined}
+      className={cn(
+        'group relative flex flex-col justify-between overflow-hidden rounded-2xl border p-4 text-left backdrop-blur-xl transition-[border-color,box-shadow] duration-200',
+        'bg-surface/75 shadow-[0_6px_24px_-14px_rgba(15,23,42,0.12)] dark:bg-surface/60 dark:shadow-[0_10px_30px_-16px_rgba(0,0,0,0.6)]',
+        active
+          ? styles.ring
+          : 'border-slate-200/75 dark:border-white/[.08]',
+        onClick && 'cursor-pointer hover:border-slate-300/90 hover:shadow-[0_12px_28px_-14px_rgba(15,23,42,0.16)] dark:hover:border-white/[.16]',
+      )}
+    >
+      {/* Subtle corner wash */}
+      <span
+        aria-hidden
+        className={cn(
+          'pointer-events-none absolute -right-6 -top-6 h-20 w-20 rounded-full bg-gradient-to-br opacity-70 blur-xl transition-opacity duration-300 group-hover:opacity-100',
+          styles.glow,
+        )}
+      />
+      <div className="relative flex items-center justify-between gap-2">
+        <span className="text-[11px] font-bold uppercase tracking-[0.09em] text-muted">{label}</span>
+        <span className={cn('grid h-7 w-7 shrink-0 place-items-center rounded-lg', styles.icon)}>{icon}</span>
+      </div>
+      <div className="relative mt-2.5 flex items-baseline justify-between gap-2">
+        <span className="font-display text-2xl font-bold leading-none tracking-tight tabular-nums text-ink">{value}</span>
+        <span className="truncate text-[11px] font-medium text-muted">{hint}</span>
+      </div>
+    </Comp>
+  );
+}
+
+function QuickFilterPill({
+  active,
+  tone = 'neutral',
+  count,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  tone?: 'neutral' | 'success' | 'danger' | 'warning';
+  count?: number;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  const activeCls = {
+    neutral: 'bg-surface text-ink shadow-sm ring-1 ring-slate-200/80 dark:bg-white/15 dark:text-white dark:ring-white/15',
+    success: 'bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-300',
+    danger: 'bg-rose-500/15 text-rose-700 ring-1 ring-rose-500/30 dark:bg-rose-500/20 dark:text-rose-300',
+    warning: 'bg-amber-500/15 text-amber-800 ring-1 ring-amber-500/30 dark:bg-amber-500/20 dark:text-amber-300',
+  }[tone];
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-semibold transition-all',
+        active ? activeCls : 'text-muted hover:bg-surface/70 hover:text-ink dark:hover:bg-white/[.06]',
+      )}
+    >
+      <span>{children}</span>
+      {count != null && count > 0 && (
+        <span
+          className={cn(
+            'rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums',
+            tone === 'danger' && 'bg-rose-500/15 text-rose-600 dark:bg-rose-400/20 dark:text-rose-300',
+            tone === 'warning' && 'bg-amber-500/15 text-amber-700 dark:bg-amber-400/20 dark:text-amber-300',
+            tone !== 'danger' && tone !== 'warning' && 'bg-slate-200/80 text-ink/70 dark:bg-white/10 dark:text-ink/80',
+          )}
+        >
+          {count}
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -1154,7 +1425,7 @@ function pageNumbers(current: number, total: number): (number | '…')[] {
   return out;
 }
 
-/** Premium customer register card — same grid at every breakpoint (InvestorCard pattern). */
+/** Premium glassmorphic customer card — tactile depth, crisp hierarchy, light & dark adaptive. */
 function CustomerCard({
   customer,
   outstanding,
@@ -1185,147 +1456,266 @@ function CustomerCard({
   onDelete: () => void;
 }) {
   const kycStat = {
-    VERIFIED: { dot: 'bg-emerald-500', text: 'text-emerald-700 dark:text-emerald-300', label: 'Verified' },
-    PENDING: { dot: 'bg-amber-500', text: 'text-amber-700 dark:text-amber-300', label: 'Pending' },
-    REJECTED: { dot: 'bg-rose-500', text: 'text-rose-700 dark:text-rose-300', label: 'Rejected' },
+    VERIFIED: {
+      badge: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-500/15 dark:text-emerald-300',
+      dot: 'bg-emerald-500',
+      label: 'KYC Verified',
+    },
+    PENDING: {
+      badge: 'border-amber-500/25 bg-amber-500/10 text-amber-800 dark:border-amber-400/25 dark:bg-amber-500/15 dark:text-amber-300',
+      dot: 'bg-amber-500',
+      label: 'KYC Pending',
+    },
+    REJECTED: {
+      badge: 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:border-rose-400/25 dark:bg-rose-500/15 dark:text-rose-300',
+      dot: 'bg-rose-500',
+      label: 'KYC Rejected',
+    },
   }[kyc];
 
+  const topAccent = hasOverdue
+    ? 'from-rose-500/90 via-rose-400/50 to-transparent'
+    : activeLoan
+      ? 'from-[#6D4AFF]/80 via-blue-500/55 to-transparent'
+      : 'from-slate-400/40 via-slate-300/20 to-transparent dark:from-white/25 dark:via-white/10';
+
+  const ambientGlow = hasOverdue
+    ? 'bg-rose-500/[.09] dark:bg-rose-500/[.14]'
+    : activeLoan
+      ? 'bg-[#6D4AFF]/[.07] dark:bg-[#6D4AFF]/[.14]'
+      : 'bg-slate-400/[.06] dark:bg-white/[.04]';
+
+  const prefersReducedMotion = useReducedMotion();
+  const mouseX = useMotionValue(-200);
+  const mouseY = useMotionValue(-200);
+
+  const spotlightColor = hasOverdue
+    ? 'rgba(244, 63, 94, 0.11)'
+    : activeLoan
+      ? 'rgba(109, 74, 255, 0.11)'
+      : 'rgba(148, 163, 184, 0.10)';
+  const spotlightBg = useMotionTemplate`radial-gradient(280px circle at ${mouseX}px ${mouseY}px, ${spotlightColor}, transparent 70%)`;
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (prefersReducedMotion) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    mouseX.set(e.clientX - rect.left);
+    mouseY.set(e.clientY - rect.top);
+  };
+
   return (
-    <article
+    <motion.article
+      layout={prefersReducedMotion ? false : 'position'}
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 18, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={prefersReducedMotion ? undefined : { opacity: 0, y: -8, scale: 0.96 }}
+      transition={
+        prefersReducedMotion
+          ? { duration: 0 }
+          : {
+              type: 'spring',
+              stiffness: 330,
+              damping: 27,
+              mass: 0.85,
+              delay: delay / 1000,
+              layout: { type: 'spring', stiffness: 360, damping: 32 },
+            }
+      }
+      whileHover={
+        prefersReducedMotion
+          ? undefined
+          : { y: -5, scale: 1.008, transition: { type: 'spring', stiffness: 420, damping: 28 } }
+      }
+      whileTap={
+        prefersReducedMotion
+          ? undefined
+          : { scale: 0.994, transition: { duration: 0.1 } }
+      }
+      onPointerMove={handlePointerMove}
       className={cn(
-        'anim-pop group flex h-full flex-col overflow-hidden rounded-card border bg-surface shadow-card transition-[transform,box-shadow] duration-300',
-        'hover:-translate-y-0.5 hover:shadow-[0_18px_40px_-22px_rgba(5,56,204,.2)] dark:hover:shadow-[0_18px_40px_-22px_rgba(0,0,0,.5)]',
-        hasOverdue ? 'border-danger/30 dark:border-danger/25' : 'border-slate-200/80 dark:border-white/[.08]',
+        'group relative flex h-full flex-col overflow-hidden rounded-[22px] border backdrop-blur-md transition-[border-color,box-shadow] duration-300',
+        'bg-surface/90 shadow-[0_6px_26px_-14px_rgba(15,23,42,0.11),inset_0_1px_0_rgba(255,255,255,0.85)]',
+        'dark:bg-surface/80 dark:shadow-[0_14px_38px_-18px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.08)]',
+        'hover:shadow-[0_22px_46px_-20px_rgba(109,74,255,0.24),inset_0_1px_0_rgba(255,255,255,0.95)]',
+        'dark:hover:shadow-[0_24px_52px_-20px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,255,255,0.14)]',
+        hasOverdue
+          ? 'border-rose-300/70 hover:border-rose-400/80 dark:border-rose-500/30 dark:hover:border-rose-400/50'
+          : 'border-slate-200/85 hover:border-[#6D4AFF]/35 dark:border-white/[.09] dark:hover:border-[#8B6DFF]/35',
       )}
-      style={{ animationDelay: `${delay}ms` }}
     >
+      {/* Interactive cursor-following glass sheen spotlight */}
+      {!prefersReducedMotion && (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+          style={{ background: spotlightBg }}
+        />
+      )}
+      {/* Top specular accent rim */}
+      <div
+        aria-hidden
+        className={cn('pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r', topAccent)}
+      />
+
+      {/* Ambient corner glass glow */}
+      <div
+        aria-hidden
+        className={cn(
+          'pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full blur-2xl opacity-75 transition-all duration-500 group-hover:scale-110 group-hover:opacity-100',
+          ambientGlow,
+        )}
+      />
+
+      {/* Clickable Identity Header */}
       <button
         type="button"
         onClick={onView}
-        className="flex w-full items-center gap-4 border-b border-slate-100 px-5 py-4 text-left transition-colors hover:bg-slate-50/90 dark:border-white/[.06] dark:hover:bg-white/[.03]"
+        className="relative flex w-full items-start gap-3.5 px-5 pb-3.5 pt-5 text-left transition-colors"
       >
         <CustomerAvatar
           customerId={customer.id}
           name={customer.name}
-          className="h-11 w-11 rounded-xl text-[13px] shadow-sm"
+          className="h-12 w-12 rounded-2xl text-[14px] shadow-md ring-2 ring-white/80 dark:ring-white/10"
         >
           {(hasOverdue || kyc === 'PENDING') && (
             <span
-              className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-surface"
+              className={cn(
+                'absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-surface',
+                hasOverdue && 'animate-pulse',
+              )}
               style={{ background: hasOverdue ? 'rgb(var(--danger))' : 'rgb(var(--warning))' }}
             />
           )}
         </CustomerAvatar>
 
-        <div className="grid min-w-0 flex-1 grid-cols-[1fr_auto] grid-rows-[auto_auto_auto] items-center gap-x-3 gap-y-1">
-          <h3 className="col-start-1 row-start-1 truncate text-[15px] font-bold leading-tight text-ink group-hover:text-primary">
-            {customer.name}
-          </h3>
-          <div className="col-start-2 row-start-1 row-span-2 self-start pt-0.5">
-            <StatusBadge overdue={hasOverdue} active={activeLoan} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <h3 className="truncate font-display text-[15.5px] font-bold leading-snug tracking-tight text-ink transition-colors group-hover:text-primary">
+                {customer.name}
+              </h3>
+              <ArrowUpRight
+                size={14}
+                className="shrink-0 -translate-x-1 text-primary opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100"
+                aria-hidden
+              />
+            </div>
+            <div className="shrink-0">
+              <StatusBadge overdue={hasOverdue} active={activeLoan} />
+            </div>
           </div>
-          <p className="col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] leading-snug text-muted">
-            <span className="shrink-0 font-mono text-[11px] font-medium text-ink/75 dark:text-ink/85">{customer.code}</span>
-            <span className="hidden h-3 w-px shrink-0 bg-slate-200 dark:bg-white/10 sm:block" aria-hidden />
-            <span className="tabular-nums">{customer.mobile}</span>
-          </p>
-          <p className="col-start-1 row-start-3 flex min-h-[18px] items-center gap-1 text-[11px] text-muted">
-            <MapPin size={11} className="shrink-0 opacity-60" />
-            <span className="truncate">{customer.city || '—'}</span>
-          </p>
+
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-muted">
+            <span className="inline-flex items-center rounded-md border border-slate-200/80 bg-surface2/80 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-ink/80 dark:border-white/[.08] dark:bg-white/[.05] dark:text-ink/85">
+              {customer.code}
+            </span>
+            <span className="inline-flex items-center gap-1 tabular-nums">
+              <Phone size={11} className="shrink-0 opacity-65" />
+              {customer.mobile}
+            </span>
+            {customer.city && (
+              <span className="inline-flex min-w-0 items-center gap-1">
+                <MapPin size={11} className="shrink-0 opacity-65" />
+                <span className="truncate max-w-[110px]">{customer.city}</span>
+              </span>
+            )}
+          </div>
         </div>
       </button>
 
-      <div className="px-5 py-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Outstanding</p>
+      {/* Frosted Inner Financial Vault */}
+      <div className="relative px-4 pb-3.5">
+        <div
+          className={cn(
+            'relative overflow-hidden rounded-2xl border px-4 py-3.5 backdrop-blur-md transition-colors',
+            hasOverdue
+              ? 'border-rose-200/70 bg-rose-50/45 dark:border-rose-500/20 dark:bg-rose-500/[.06]'
+              : 'border-slate-200/70 bg-surface2/75 dark:border-white/[.07] dark:bg-white/[.03]',
+          )}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">
+              Outstanding Balance
+            </span>
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold',
+                kycStat.badge,
+              )}
+            >
+              <span className={cn('h-1.5 w-1.5 rounded-full', kycStat.dot)} aria-hidden />
+              {kycStat.label}
+            </span>
+          </div>
+
+          <div className="mt-2 flex items-baseline justify-between gap-2">
             <p
               className={cn(
-                'mt-1.5 font-display text-[28px] font-bold leading-none tracking-tight tabular-nums',
+                'font-display text-[28px] font-bold leading-none tracking-tight tabular-nums',
                 outstanding > 0 && hasOverdue ? 'text-danger' : 'text-ink',
               )}
             >
               {inr(outstanding)}
             </p>
+            {hasOverdue && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-danger dark:bg-danger/20">
+                <AlertTriangle size={10} aria-hidden />
+                Past due
+              </span>
+            )}
           </div>
-          {hasOverdue && (
-            <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full border border-danger/20 bg-danger/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-danger dark:border-danger/25 dark:bg-danger/15">
-              <AlertTriangle size={11} aria-hidden />
-              Overdue
-            </span>
-          )}
+
+          {/* Sub-metrics inside frosted strip */}
+          <div className="mt-3.5 grid grid-cols-2 gap-2 border-t border-slate-200/60 pt-3 dark:border-white/[.06]">
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-surface/90 text-muted shadow-xs ring-1 ring-slate-200/70 dark:bg-white/[.06] dark:ring-white/[.08]">
+                <Wallet size={14} />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">Disbursed</div>
+                <div className="truncate font-display text-[14px] font-bold leading-tight tabular-nums text-ink">
+                  {given > 0 ? inr(given) : '₹0'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-surface/90 text-muted shadow-xs ring-1 ring-slate-200/70 dark:bg-white/[.06] dark:ring-white/[.08]">
+                <Layers size={14} />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">Loans</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-display text-[14px] font-bold leading-tight tabular-nums text-ink">
+                    {loanCount}
+                  </span>
+                  {activeLoanCount > 0 ? (
+                    <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold leading-none text-primary dark:bg-blue-400/15 dark:text-blue-300">
+                      {activeLoanCount} active
+                    </span>
+                  ) : (
+                    <span className="text-[10.5px] font-medium text-muted">none active</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <p className="mt-2 text-[12px] text-muted">
-          {given > 0 ? (
+      </div>
+
+      {/* Floating Glass Action Footer */}
+      <div className="relative mt-auto border-t border-slate-200/60 bg-surface2/45 px-3 py-2.5 backdrop-blur-md dark:border-white/[.06] dark:bg-white/[.02]">
+        <div className={cn('grid gap-1.5', canEdit ? 'grid-cols-3' : 'grid-cols-1')}>
+          <CardAction icon={<Eye size={14} />} label="View" onClick={onView} variant="primary" />
+          {canEdit && (
             <>
-              <span className="font-semibold tabular-nums text-ink/90">{inr(given)}</span> disbursed to date
+              <CardAction icon={<Pencil size={14} />} label="Edit" onClick={onEdit} />
+              <CardAction icon={<Trash2 size={14} />} label="Delete" onClick={onDelete} variant="danger" />
             </>
-          ) : (
-            'No disbursements yet'
           )}
-        </p>
-      </div>
-
-      <div className="grid grid-cols-3 gap-px border-y border-slate-100 bg-slate-100/80 text-left dark:border-white/[.06] dark:bg-white/[.05]">
-        <StatCell label="Given" value={inr(given)} />
-        <StatCell
-          label="Loans"
-          value={String(loanCount)}
-          hint={activeLoanCount > 0 ? `${activeLoanCount} active` : undefined}
-          emphasize={activeLoanCount > 0}
-        />
-        <div className="flex h-[4.25rem] flex-col justify-center bg-surface px-4 dark:bg-surface">
-          <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">KYC</span>
-          <span className={cn('mt-1.5 flex items-center gap-1.5 text-[13px] font-semibold leading-none', kycStat.text)}>
-            <span className={cn('h-2 w-2 shrink-0 rounded-full', kycStat.dot)} aria-hidden />
-            {kycStat.label}
-          </span>
         </div>
       </div>
-
-      <div
-        className={cn(
-          'mt-auto grid divide-x divide-slate-100 dark:divide-white/[.06]',
-          canEdit ? 'grid-cols-3' : 'grid-cols-1',
-        )}
-      >
-        <CardAction icon={<Eye size={16} />} label="View" onClick={onView} variant="primary" />
-        {canEdit && (
-          <>
-            <CardAction icon={<Pencil size={16} />} label="Edit" onClick={onEdit} />
-            <CardAction icon={<Trash2 size={16} />} label="Delete" onClick={onDelete} variant="danger" />
-          </>
-        )}
-      </div>
-    </article>
-  );
-}
-
-function StatCell({
-  label,
-  value,
-  hint,
-  emphasize,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  emphasize?: boolean;
-}) {
-  return (
-    <div className="flex h-[4.25rem] flex-col justify-center bg-surface px-4 dark:bg-surface">
-      <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">{label}</span>
-      <span
-        className={cn(
-          'mt-1.5 truncate font-display text-[15px] font-bold leading-none tabular-nums',
-          emphasize ? 'text-primary' : 'text-ink',
-        )}
-      >
-        {value}
-      </span>
-      {hint ? <span className="mt-1 text-[10px] font-medium leading-none text-muted">{hint}</span> : <span className="mt-1 block h-[10px]" aria-hidden />}
-    </div>
+    </motion.article>
   );
 }
 
@@ -1345,10 +1735,13 @@ function CardAction({
       type="button"
       onClick={onClick}
       className={cn(
-        'flex min-h-[48px] w-full flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-semibold transition-colors sm:flex-row sm:gap-1.5 sm:text-[12px]',
-        variant === 'primary' && 'text-primary hover:bg-primary/[.06] active:bg-primary/[.1]',
-        variant === 'danger' && 'text-danger hover:bg-danger/[.08]',
-        !variant && 'text-ink/70 hover:bg-slate-50 hover:text-ink dark:hover:bg-white/[.04]',
+        'flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[12px] font-semibold transition-all duration-150',
+        variant === 'primary' &&
+          'bg-primary/[.08] text-primary hover:bg-primary hover:text-white hover:shadow-sm hover:shadow-primary/25 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-primary dark:hover:text-white',
+        variant === 'danger' &&
+          'text-muted hover:bg-danger/10 hover:text-danger dark:hover:bg-danger/15 dark:hover:text-rose-300',
+        !variant &&
+          'text-ink/80 hover:bg-surface hover:text-ink hover:shadow-xs hover:ring-1 hover:ring-slate-200/80 dark:hover:bg-white/[.08] dark:hover:text-white dark:hover:ring-white/10',
       )}
     >
       {icon}
@@ -1359,26 +1752,26 @@ function CardAction({
 
 function KycBadge({ status }: { status: 'VERIFIED' | 'PENDING' | 'REJECTED' }) {
   const map = {
-    VERIFIED: { cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300', dot: 'bg-emerald-500', label: 'Verified' },
-    PENDING: { cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300', dot: 'bg-amber-500', label: 'Pending' },
-    REJECTED: { cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300', dot: 'bg-rose-500', label: 'Rejected' },
+    VERIFIED: { cls: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-500/15 dark:text-emerald-300', dot: 'bg-emerald-500', label: 'KYC Verified' },
+    PENDING: { cls: 'border-amber-500/25 bg-amber-500/10 text-amber-800 dark:border-amber-400/25 dark:bg-amber-500/15 dark:text-amber-300', dot: 'bg-amber-500', label: 'KYC Pending' },
+    REJECTED: { cls: 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:border-rose-400/25 dark:bg-rose-500/15 dark:text-rose-300', dot: 'bg-rose-500', label: 'KYC Rejected' },
   }[status];
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ${map.cls}`}>
-      <span className={`h-2 w-2 rounded-full ${map.dot}`} /> {map.label}
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold ${map.cls}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${map.dot}`} /> {map.label}
     </span>
   );
 }
 
 function StatusBadge({ overdue, active }: { overdue: boolean; active: boolean }) {
   const map = overdue
-    ? { cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300', dot: 'bg-rose-500', label: 'Overdue' }
+    ? { cls: 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:border-rose-400/30 dark:bg-rose-500/15 dark:text-rose-300', dot: 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.75)]', label: 'Overdue' }
     : active
-      ? { cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300', dot: 'bg-emerald-500', label: 'Active' }
-      : { cls: 'bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300', dot: 'bg-slate-400', label: 'Inactive' };
+      ? { cls: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-300', dot: 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]', label: 'Active' }
+      : { cls: 'border-slate-300/60 bg-slate-100/80 text-slate-600 dark:border-white/10 dark:bg-white/[.08] dark:text-slate-300', dot: 'bg-slate-400', label: 'Inactive' };
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ${map.cls}`}>
-      <span className={`h-2 w-2 rounded-full ${map.dot}`} /> {map.label}
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold backdrop-blur-sm ${map.cls}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${map.dot}`} /> {map.label}
     </span>
   );
 }

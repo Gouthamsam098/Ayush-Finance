@@ -34,6 +34,8 @@ import {
   type PaymentProofRecord,
 } from '@/features/customer-portal/paymentProofStore';
 import { borrowerProofsMatchingClaim, screenshotStatusLabel } from '../recoveryCollectionUi';
+import type { ReportTxSort } from '@/lib/agentCollectionReport';
+import { sortByTransactionDate } from '@/lib/transactionSort';
 
 /** "Possible duplicate" line for a claim that matches borrower screenshots. */
 function duplicateNote(matches: PaymentProofRecord[]): string {
@@ -242,7 +244,7 @@ function CollectionClaimCard({
   );
 }
 
-export function RecoveryQueuePanel() {
+export function RecoveryQueuePanel({ txSort = 'NEWEST' }: { txSort?: ReportTxSort }) {
   const { submissions, approveClaim, rejectClaim, refresh } = useRecovery();
   const d = useData();
   const toast = useToast();
@@ -260,14 +262,19 @@ export function RecoveryQueuePanel() {
     };
   }, []);
 
-  const queue = useMemo(
-    () => submissions.filter((s): s is CollectionClaimSubmission => {
+  const queue = useMemo(() => {
+    const rows = submissions.filter((s): s is CollectionClaimSubmission => {
       if (isRecoverySubmissionDismissed(s.id)) return false;
       return s.type === 'COLLECTION_CLAIM'
         && (s.status === 'PENDING' || s.status === 'APPROVED' || s.status === 'REJECTED');
-    }),
-    [submissions, dismissTick],
-  );
+    });
+    return sortByTransactionDate(
+      rows,
+      (s) => s.receiptDate || s.createdAt.slice(0, 10),
+      (s) => s.id,
+      txSort,
+    );
+  }, [submissions, dismissTick, txSort]);
 
   const pendingClaims = useMemo(
     () => queue.filter((s) => s.type === 'COLLECTION_CLAIM' && s.status === 'PENDING').length,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   useData, LOAN_LABELS, EXPENSE_CATEGORIES, behavesInterestOnly, type LoanType,
@@ -13,6 +13,8 @@ import { Drawer } from '@/components/ui/drawer';
 import { Dialog } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { FilterCard, SegGroup, Seg, MatchPreview } from '@/components/ui/filter-kit';
+import { DatePicker } from '@/components/ui/date-picker';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 import { useToast } from '@/components/ui/toast';
 import { PageHeader, HeaderGhostButton } from '@/components/layout/PageHeader';
 // Only the TYPE is imported statically (types are erased at build time, so this
@@ -26,9 +28,9 @@ import { customerApi } from '@/services/customerApi';
 import { collectionApi } from '@/services/collectionApi';
 import { expenseApi } from '@/services/expenseApi';
 import {
-  Download, FileSpreadsheet, FileText, Users, Receipt, Wallet, Search,
+  Download, FileSpreadsheet, FileText, Users, Receipt, Wallet,
   Layers, IndianRupee, TrendingUp, Loader2, SlidersHorizontal,
-  CalendarRange, Activity, Tag, UserCircle2, ShieldCheck, Smartphone,
+  CalendarRange, Activity, Tag, UserCircle2, ShieldCheck, Smartphone, Filter,
 } from 'lucide-react';
 import {
   collectorBadgeTone,
@@ -42,20 +44,56 @@ import {
   buildAgentCollectionReport,
   filterAgentCollections,
   type AgentCollectionSummary,
+  type ReportTxSort,
 } from '@/lib/agentCollectionReport';
 import { formatUpiReportCells, syncApprovedClaimUpiToCollections } from '@/lib/recoveryClaimUpi';
 import { useRecovery } from '@/features/recovery/RecoveryContext';
 
 type ReportKey = 'loans' | 'customers' | 'collections' | 'agents' | 'expenses';
-type Period = 'THIS_MONTH' | 'LAST_6M' | 'LAST_1Y' | 'ALL';
+type Period = 'THIS_MONTH' | 'LAST_6M' | 'LAST_1Y' | 'ALL' | 'CUSTOM';
 
 // ── date helpers (local-calendar, matching the app-wide convention) ──
 const monthsAgoISO = (n: number) => { const d = new Date(); d.setMonth(d.getMonth() - n); return isoLocal(d); };
 const yearsAgoISO = (n: number) => { const d = new Date(); d.setFullYear(d.getFullYear() - n); return isoLocal(d); };
 const thisMonthStartISO = () => { const d = new Date(); d.setDate(1); return isoLocal(d); };
-/** Lower-bound ISO date for a period ('' = no bound / all time). */
+/** Lower-bound ISO date for a preset period ('' = all time). */
 const periodSince = (p: Period): string =>
   p === 'THIS_MONTH' ? thisMonthStartISO() : p === 'LAST_6M' ? monthsAgoISO(6) : p === 'LAST_1Y' ? yearsAgoISO(1) : '';
+
+function filterByIsoDateRange<T>(rows: T[], getDate: (row: T) => string, from: string, to: string): T[] {
+  if (!from && !to) return rows;
+  return rows.filter((row) => {
+    const d = getDate(row);
+    if (!d) return false;
+    if (from && d < from) return false;
+    if (to && d > to) return false;
+    return true;
+  });
+}
+
+/** Inclusive calendar bounds for preview, grouping, and export. */
+function resolveReportDateBounds(f: Pick<ReportFilters, 'period' | 'dateFrom' | 'dateTo'>): { from: string; to: string } {
+  if (f.period === 'ALL') return { from: '', to: '' };
+  if (f.period === 'CUSTOM') {
+    let from = f.dateFrom.trim();
+    let to = f.dateTo.trim();
+    if (from && !to) to = from;
+    if (to && !from) from = to;
+    if (from && to && from > to) [from, to] = [to, from];
+    return { from, to };
+  }
+  return { from: periodSince(f.period), to: todayISO() };
+}
+
+function periodLabelFor(f: ReportFilters): string {
+  if (f.period === 'CUSTOM') {
+    const { from, to } = resolveReportDateBounds(f);
+    if (!from && !to) return 'Custom range';
+    if (from === to) return fmtDate(from);
+    return `${fmtDate(from)} – ${fmtDate(to)}`;
+  }
+  return PERIODS.find((p) => p.key === f.period)?.label ?? 'All Time';
+}
 
 const COLLECTION_KPI_VISUAL: Record<string, { accent: string; icon: typeof Receipt }> = {
   Payments: { accent: '#6366f1', icon: Receipt },
@@ -70,7 +108,51 @@ const PERIODS: { key: Period; label: string }[] = [
   { key: 'LAST_6M', label: 'Last 6 Months' },
   { key: 'LAST_1Y', label: 'Last 1 Year' },
   { key: 'ALL', label: 'All Time' },
+  { key: 'CUSTOM', label: 'Custom range' },
 ];
+
+function cmpIsoDateThenId(
+  aDate: string,
+  aId: number,
+  bDate: string,
+  bId: number,
+  sort: ReportTxSort,
+): number {
+  if (aDate !== bDate) {
+    return sort === 'NEWEST' ? (aDate < bDate ? 1 : -1) : (aDate < bDate ? -1 : 1);
+  }
+  return sort === 'NEWEST' ? bId - aId : aId - bId;
+}
+
+function sortCollections(rows: Collection[], sort: ReportTxSort): Collection[] {
+  return [...rows].sort((a, b) => cmpIsoDateThenId(a.date, a.id, b.date, b.id, sort));
+}
+
+function sortExpenses(rows: Expense[], sort: ReportTxSort): Expense[] {
+  return [...rows].sort((a, b) => cmpIsoDateThenId(a.date, a.id, b.date, b.id, sort));
+}
+
+function sortLoans(rows: Loan[], sort: ReportTxSort): Loan[] {
+  return [...rows].sort((a, b) => cmpIsoDateThenId(a.loanDate, a.id, b.loanDate, b.id, sort));
+}
+
+function sortCustomers(rows: Customer[], sort: ReportTxSort): Customer[] {
+  return [...rows].sort((a, b) => cmpIsoDateThenId(a.createdAt ?? '', a.id, b.createdAt ?? '', b.id, sort));
+}
+
+function reportSortLabels(tab: ReportKey): { newest: string; oldest: string } {
+  switch (tab) {
+    case 'collections':
+    case 'expenses':
+      return { newest: 'Latest transaction', oldest: 'Oldest transaction' };
+    case 'agents':
+      return { newest: 'Latest collection', oldest: 'Oldest collection' };
+    case 'loans':
+      return { newest: 'Latest loan date', oldest: 'Oldest loan date' };
+    case 'customers':
+      return { newest: 'Latest joined', oldest: 'Oldest joined' };
+  }
+}
 
 const AGENT_KPI_VISUAL: Record<string, { accent: string; icon: typeof Receipt }> = {
   Agents: { accent: '#059669', icon: ShieldCheck },
@@ -114,19 +196,22 @@ const expenseReportCell = (ci: number, extra?: string) => {
 // ── the applied filter state (draft is edited in the drawer, applied on button) ──
 interface ReportFilters {
   period: Period;
+  dateFrom: string;
+  dateTo: string;
   loanStatus: 'ALL' | 'ACTIVE' | 'CLOSED';
   loanType: 'ALL' | LoanType;
   expenseCat: 'ALL' | string;
   collector: CollectorFilter;
 }
 const defaultFilters = (): ReportFilters => ({
-  period: 'ALL', loanStatus: 'ALL', loanType: 'ALL', expenseCat: 'ALL', collector: 'ALL',
+  period: 'ALL', dateFrom: '', dateTo: '', loanStatus: 'ALL', loanType: 'ALL', expenseCat: 'ALL', collector: 'ALL',
 });
 /** How many non-default filter facets are active (excludes search, which lives in the toolbar). */
 function countActive(tab: ReportKey, f: ReportFilters): number {
   let n = 0;
-  if (f.period !== 'ALL') n++;
-  if (tab === 'loans') { if (f.loanStatus !== 'ALL') n++; if (f.loanType !== 'ALL') n++; }
+  if (f.period !== 'ALL' || f.dateFrom || f.dateTo) n++;
+  if (tab === 'loans') { if (f.loanStatus !== 'ALL') n++; }
+  if ((tab === 'loans' || tab === 'collections' || tab === 'agents') && f.loanType !== 'ALL') n++;
   if (tab === 'expenses' && f.expenseCat !== 'ALL') n++;
   if (tab === 'collections' && f.collector !== 'ALL') n++;
   return n;
@@ -135,12 +220,14 @@ function countActive(tab: ReportKey, f: ReportFilters): number {
 // Complete dataset the report is built from (in-memory for preview, fetched for export).
 interface Dataset { customers: Customer[]; loans: Loan[]; collections: Collection[]; expenses: Expense[]; }
 interface BuildArgs {
-  since: string;
+  from: string;
+  to: string;
   q: string;
   loanStatus: 'ALL' | 'ACTIVE' | 'CLOSED';
   loanType: 'ALL' | LoanType;
   expenseCat: 'ALL' | string;
   collector: CollectorFilter;
+  txSort: ReportTxSort;
 }
 interface BuiltReport {
   head: string[];
@@ -170,10 +257,11 @@ function buildReport(tab: ReportKey, data: Dataset, f: BuildArgs): BuiltReport {
 
   if (tab === 'loans') {
     let rows = data.loans;
-    if (f.since) rows = rows.filter((l) => l.loanDate >= f.since);
+    rows = filterByIsoDateRange(rows, (l) => l.loanDate, f.from, f.to);
     if (f.loanStatus !== 'ALL') rows = rows.filter((l) => l.status === f.loanStatus);
     if (f.loanType !== 'ALL') rows = rows.filter((l) => l.type === f.loanType);
     if (q) rows = rows.filter((l) => l.loanNumber.toLowerCase().includes(q) || custName(l.customerId).toLowerCase().includes(q));
+    rows = sortLoans(rows, f.txSort);
     const principal = rows.reduce((s, l) => s + l.principal, 0);
     // Deduction = interest kept at disbursal; Given = cash the borrower
     // actually received. Only Daily Collection deducts upfront, so for every
@@ -203,8 +291,9 @@ function buildReport(tab: ReportKey, data: Dataset, f: BuildArgs): BuiltReport {
 
   if (tab === 'customers') {
     let rows = data.customers;
-    if (f.since) rows = rows.filter((c) => (c.createdAt ?? '') >= f.since);
+    rows = filterByIsoDateRange(rows, (c) => c.createdAt ?? '', f.from, f.to);
     if (q) rows = rows.filter((c) => c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q) || c.mobile.includes(q));
+    rows = sortCustomers(rows, f.txSort);
     const withLoans = new Set(data.loans.map((l) => l.customerId));
     return {
       head: ['Code', 'Name', 'Mobile', 'City', 'Occupation', 'Monthly Income', 'Joined'],
@@ -220,7 +309,10 @@ function buildReport(tab: ReportKey, data: Dataset, f: BuildArgs): BuiltReport {
 
   if (tab === 'collections') {
     let rows = data.collections;
-    if (f.since) rows = rows.filter((c) => c.date >= f.since);
+    rows = filterByIsoDateRange(rows, (c) => c.date, f.from, f.to);
+    if (f.loanType !== 'ALL') {
+      rows = rows.filter((c) => loanById.get(c.loanId)?.type === f.loanType);
+    }
     if (f.collector !== 'ALL') rows = rows.filter((c) => collectorMatchesFilter(c, f.collector));
     if (q) rows = rows.filter((c) => {
       const loan = loanById.get(c.loanId);
@@ -230,6 +322,7 @@ function buildReport(tab: ReportKey, data: Dataset, f: BuildArgs): BuiltReport {
         || who.name.toLowerCase().includes(q)
         || who.roleLabel.toLowerCase().includes(q);
     });
+    rows = sortCollections(rows, f.txSort);
     const total = rows.reduce((s, c) => s + c.amount, 0);
     const agentTotal = rows.filter((c) => resolveCollector(c).type === 'RECOVERY_AGENT').reduce((s, c) => s + c.amount, 0);
     const staffTotal = rows.filter((c) => {
@@ -268,7 +361,7 @@ function buildReport(tab: ReportKey, data: Dataset, f: BuildArgs): BuiltReport {
   }
 
   if (tab === 'agents') {
-    const built = buildAgentCollectionReport(data.collections, data.loans, data.customers, f.since, f.q);
+    const built = buildAgentCollectionReport(data.collections, data.loans, data.customers, f.from, f.to, f.q, f.txSort, f.loanType);
     return {
       head: built.head,
       body: built.body,
@@ -279,9 +372,10 @@ function buildReport(tab: ReportKey, data: Dataset, f: BuildArgs): BuiltReport {
 
   // expenses
   let rows = data.expenses;
-  if (f.since) rows = rows.filter((e) => e.date >= f.since);
+  rows = filterByIsoDateRange(rows, (e) => e.date, f.from, f.to);
   if (f.expenseCat !== 'ALL') rows = rows.filter((e) => e.category === f.expenseCat);
   if (q) rows = rows.filter((e) => e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q) || (e.subCategory ?? '').toLowerCase().includes(q));
+  rows = sortExpenses(rows, f.txSort);
   const total = rows.reduce((s, e) => s + e.amount, 0);
   return {
     head: ['Date', 'Category', 'Sub Category', 'Name', 'Amount', 'Mode'],
@@ -320,6 +414,7 @@ function groupCollectionsByLoan(
   customers: Customer[],
   dueForLoan: (loan: Loan) => number,
   allCollections: Collection[],
+  txSort: ReportTxSort,
 ): LoanCollectionGroup[] {
   const nameById = new Map(customers.map((c) => [c.id, c.name] as const));
   const loanById = new Map(loans.map((l) => [l.id, l] as const));
@@ -366,7 +461,7 @@ function groupCollectionsByLoan(
     out.push({
       loan,
       customer: nameById.get(loan.customerId) ?? '—',
-      receipts: [...ordered].reverse(), // newest first for the drill-down
+      receipts: txSort === 'NEWEST' ? [...ordered].reverse() : [...ordered],
       collected,
       interest,
       principal: Math.max(0, collected - interest),
@@ -374,8 +469,16 @@ function groupCollectionsByLoan(
       totalDue: loan.status === 'CLOSED' ? 0 : dueForLoan(loan),
     });
   }
-  // Most recently active loan first.
-  return out.sort((a, b) => (a.lastDate === b.lastDate ? b.collected - a.collected : a.lastDate < b.lastDate ? 1 : -1));
+  return out.sort((a, b) => {
+    if (a.lastDate !== b.lastDate) {
+      if (!a.lastDate) return txSort === 'NEWEST' ? 1 : -1;
+      if (!b.lastDate) return txSort === 'NEWEST' ? -1 : 1;
+      return txSort === 'NEWEST'
+        ? (a.lastDate < b.lastDate ? 1 : -1)
+        : (a.lastDate < b.lastDate ? -1 : 1);
+    }
+    return txSort === 'NEWEST' ? b.collected - a.collected : a.collected - b.collected;
+  });
 }
 
 export default function Reports() {
@@ -393,6 +496,9 @@ export default function Reports() {
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<ReportFilters>(defaultFilters());
   const [draft, setDraft] = useState<ReportFilters>(defaultFilters());
+  const [txSort, setTxSort] = useState<ReportTxSort>('NEWEST');
+  const [loanTypeMenuOpen, setLoanTypeMenuOpen] = useState(false);
+  const loanTypeMenuRef = useRef<HTMLDivElement>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [exporting, setExporting] = useState<'' | 'csv' | 'pdf'>('');
   // Collections drill-down: the loan whose receipts are being inspected.
@@ -417,17 +523,25 @@ export default function Reports() {
     };
   }, [d]);
 
-  const since = periodSince(filters.period);
+  const dateBounds = resolveReportDateBounds(filters);
   const q = query.trim().toLowerCase();
   const buildArgs: BuildArgs = {
-    since, q, loanStatus: filters.loanStatus, loanType: filters.loanType, expenseCat: filters.expenseCat, collector: filters.collector,
+    from: dateBounds.from,
+    to: dateBounds.to,
+    q,
+    loanStatus: filters.loanStatus,
+    loanType: filters.loanType,
+    expenseCat: filters.expenseCat,
+    collector: filters.collector,
+    txSort,
   };
+  const sortLabels = reportSortLabels(tab);
 
   // Preview report — client-side over loaded lists (instant, no fetch).
   const report = useMemo(
     () => buildReport(tab, { customers: d.customers, loans: d.loans, collections: d.collections, expenses: d.expenses }, buildArgs),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tab, filters, query, d, upiLinkTick],
+    [tab, filters, query, txSort, d, upiLinkTick],
   );
 
   // Collections tab PREVIEW is grouped by loan (319 raw receipts are unreadable);
@@ -435,7 +549,11 @@ export default function Reports() {
   const collectionGroups = useMemo(() => {
     if (tab !== 'collections') return [];
     let rows = d.collections;
-    if (since) rows = rows.filter((c) => c.date >= since);
+    rows = filterByIsoDateRange(rows, (c) => c.date, dateBounds.from, dateBounds.to);
+    if (filters.loanType !== 'ALL') {
+      const loanById = new Map(d.loans.map((l) => [l.id, l] as const));
+      rows = rows.filter((c) => loanById.get(c.loanId)?.type === filters.loanType);
+    }
     if (filters.collector !== 'ALL') rows = rows.filter((c) => collectorMatchesFilter(c, filters.collector));
     if (q) {
       const loanById = new Map(d.loans.map((l) => [l.id, l] as const));
@@ -450,29 +568,53 @@ export default function Reports() {
           || who.roleLabel.toLowerCase().includes(q);
       });
     }
-    return groupCollectionsByLoan(rows, d.loans, d.customers, (loan) => scheduleShortfall(d, loan), d.collections);
-  }, [tab, since, q, filters.collector, d]);
+    return groupCollectionsByLoan(rows, d.loans, d.customers, (loan) => scheduleShortfall(d, loan), d.collections, txSort);
+  }, [tab, dateBounds.from, dateBounds.to, q, filters.collector, filters.loanType, txSort, d]);
 
   const agentSummaries = useMemo(() => {
     if (tab !== 'agents') return [];
     return buildAgentCollectionReport(
-      d.collections, d.loans, d.customers, since, q,
+      d.collections, d.loans, d.customers, dateBounds.from, dateBounds.to, q, txSort, filters.loanType,
     ).summaries;
-  }, [tab, since, q, d]);
+  }, [tab, dateBounds.from, dateBounds.to, q, txSort, filters.loanType, d]);
 
   const agentReceiptCount = useMemo(() => {
     if (tab !== 'agents') return 0;
-    return filterAgentCollections(d.collections, d.loans, d.customers, since, q).length;
-  }, [tab, since, q, d]);
+    return filterAgentCollections(d.collections, d.loans, d.customers, dateBounds.from, dateBounds.to, q, filters.loanType).length;
+  }, [tab, dateBounds.from, dateBounds.to, q, filters.loanType, d]);
 
   const meta = REPORTS.find((r) => r.key === tab)!;
-  const periodLabel = PERIODS.find((p) => p.key === filters.period)!.label;
+  const periodLabel = periodLabelFor(filters);
   const activeCount = countActive(tab, filters);
   const stamp = todayISO();
 
   const openFilters = () => { setDraft(filters); setFilterOpen(true); };
-  const applyFilters = () => { setFilters(draft); setFilterOpen(false); };
+  const applyFilters = () => {
+    if (draft.period === 'CUSTOM' && !draft.dateFrom.trim() && !draft.dateTo.trim()) {
+      toast('Choose a start date, end date, or both for the custom range', 'error');
+      return;
+    }
+    setFilters(draft);
+    setFilterOpen(false);
+  };
   const clearAll = () => { setFilters(defaultFilters()); setQuery(''); };
+  const loanTypeFilterTabs: ReportKey[] = ['loans', 'collections', 'agents'];
+  const showLoanTypeFilter = loanTypeFilterTabs.includes(tab);
+
+  useEffect(() => {
+    if (!loanTypeMenuOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (loanTypeMenuRef.current && !loanTypeMenuRef.current.contains(e.target as Node)) {
+        setLoanTypeMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [loanTypeMenuOpen]);
+
+  useEffect(() => {
+    setLoanTypeMenuOpen(false);
+  }, [tab]);
 
   // Live match count for the drawer's MatchPreview (reflects the DRAFT filters).
   const tabTotal = tab === 'loans' ? d.loans.length
@@ -483,7 +625,7 @@ export default function Reports() {
   const draftMatched = useMemo(
     () => buildReport(tab, { customers: d.customers, loans: d.loans, collections: d.collections, expenses: d.expenses },
       {
-        since: periodSince(draft.period), q, loanStatus: draft.loanStatus, loanType: draft.loanType, expenseCat: draft.expenseCat, collector: draft.collector,
+        ...resolveReportDateBounds(draft), q, loanStatus: draft.loanStatus, loanType: draft.loanType, expenseCat: draft.expenseCat, collector: draft.collector, txSort,
       }).body.length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tab, draft, query, d],
@@ -493,26 +635,27 @@ export default function Reports() {
   // set (never truncated); in mock mode reuse the in-memory report.
   const buildExportReport = async (): Promise<BuiltReport> => {
     if (!config.useApi) return report;
-    const to = todayISO();
-    const from = since || undefined;
+    const { from: boundFrom, to: boundTo } = dateBounds;
+    const from = boundFrom || undefined;
+    const to = boundTo || undefined;
     if (tab === 'loans') {
       const loans = await loanApi.fetchAll({ from, to, status: filters.loanStatus === 'ALL' ? undefined : filters.loanStatus, type: filters.loanType === 'ALL' ? undefined : filters.loanType, search: q || undefined });
-      return buildReport('loans', { customers: d.customers, loans, collections: [], expenses: [] }, { ...buildArgs, since: '' });
+      return buildReport('loans', { customers: d.customers, loans, collections: [], expenses: [] }, { ...buildArgs, from: '', to: '' });
     }
     if (tab === 'customers') {
       const customers = await customerApi.fetchAll({ from, to, search: q || undefined });
-      return buildReport('customers', { customers, loans: d.loans, collections: [], expenses: [] }, { ...buildArgs, since: '' });
+      return buildReport('customers', { customers, loans: d.loans, collections: [], expenses: [] }, { ...buildArgs, from: '', to: '' });
     }
     if (tab === 'collections') {
       const collections = await collectionApi.fetchAllInRange({ from, to });
-      return buildReport('collections', { customers: d.customers, loans: d.loans, collections, expenses: [] }, { ...buildArgs, since: '' });
+      return buildReport('collections', { customers: d.customers, loans: d.loans, collections, expenses: [] }, { ...buildArgs, from: '', to: '' });
     }
     if (tab === 'agents') {
       const collections = await collectionApi.fetchAllInRange({ from, to });
-      return buildReport('agents', { customers: d.customers, loans: d.loans, collections, expenses: [] }, { ...buildArgs, since: '' });
+      return buildReport('agents', { customers: d.customers, loans: d.loans, collections, expenses: [] }, { ...buildArgs, from: '', to: '' });
     }
     const expenses = await expenseApi.fetchAll({ from, to, category: filters.expenseCat === 'ALL' ? undefined : filters.expenseCat, search: q || undefined });
-    return buildReport('expenses', { customers: [], loans: [], collections: [], expenses }, { ...buildArgs, since: '', expenseCat: 'ALL' });
+    return buildReport('expenses', { customers: [], loans: [], collections: [], expenses }, { ...buildArgs, from: '', to: '', expenseCat: 'ALL' });
   };
 
   const runExport = async (kind: 'csv' | 'pdf') => {
@@ -616,11 +759,93 @@ export default function Reports() {
               <button onClick={clearAll} className="text-[12px] font-semibold text-blue-500 hover:underline">Clear filters</button>
             )}
           </div>
-          <div className="flex items-center gap-3">
-            <div className="flex w-full items-center gap-2 rounded-[11px] border-[0.5px] border-slate-200/80 bg-white px-3.5 py-[9px] transition-shadow focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/10 sm:w-52 dark:border-white/[.08] dark:bg-surface">
-              <Search size={16} className="shrink-0 text-slate-400" />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${meta.label.toLowerCase()}…`} className="w-full bg-transparent text-[14px] text-ink outline-none placeholder:text-muted" />
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
+            {showLoanTypeFilter && (
+              <div className="relative" ref={loanTypeMenuRef}>
+                <button
+                  type="button"
+                  aria-label="Filter by loan type"
+                  aria-expanded={loanTypeMenuOpen}
+                  onClick={() => setLoanTypeMenuOpen((v) => !v)}
+                  className={cn(
+                    'grid h-9 w-9 shrink-0 place-items-center rounded-[11px] border-[0.5px] border-slate-200/80 bg-white text-ink/80 transition-colors hover:bg-slate-50 dark:border-white/[.08] dark:bg-surface dark:hover:bg-white/[.03]',
+                    filters.loanType !== 'ALL' && 'border-primary/35 bg-primary/[.06] text-primary',
+                  )}
+                >
+                  <Filter size={15} strokeWidth={2.25} />
+                </button>
+                {filters.loanType !== 'ALL' && (
+                  <span className="pointer-events-none absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary ring-2 ring-white dark:ring-surface" aria-hidden />
+                )}
+                {loanTypeMenuOpen && (
+                  <div
+                    className="absolute right-0 z-50 mt-1.5 w-[min(calc(100vw-2rem),17.5rem)] rounded-xl border border-slate-200/90 bg-surface p-3 shadow-lg dark:border-white/[.1]"
+                    role="dialog"
+                    aria-label="Loan type filter"
+                  >
+                    <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted">Loan type</p>
+                    {filters.loanType !== 'ALL' && (
+                      <p className="mt-1 text-[11px] font-medium text-primary">{LOAN_LABELS[filters.loanType]}</p>
+                    )}
+                    <div className="mt-2.5 flex max-h-48 flex-wrap gap-1.5 overflow-y-auto">
+                      <TypePill
+                        active={filters.loanType === 'ALL'}
+                        onClick={() => { setFilters({ ...filters, loanType: 'ALL' }); setLoanTypeMenuOpen(false); }}
+                      >
+                        All types
+                      </TypePill>
+                      {(Object.keys(LOAN_LABELS) as LoanType[]).map((t) => (
+                        <TypePill
+                          key={t}
+                          active={filters.loanType === t}
+                          onClick={() => { setFilters({ ...filters, loanType: t }); setLoanTypeMenuOpen(false); }}
+                        >
+                          {LOAN_LABELS[t]}
+                        </TypePill>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            <div
+              className="inline-flex rounded-[11px] border-[0.5px] border-slate-200/80 bg-white p-0.5 dark:border-white/[.08] dark:bg-surface"
+              role="group"
+              aria-label="Sort order"
+            >
+              <button
+                type="button"
+                onClick={() => setTxSort('NEWEST')}
+                className={cn(
+                  'rounded-[9px] px-2.5 py-[7px] text-[11px] font-semibold transition-all sm:px-3 sm:text-[12px]',
+                  txSort === 'NEWEST'
+                    ? 'bg-gradient-to-r from-blue-600 to-violet-500 text-white shadow-sm'
+                    : 'text-muted hover:text-ink',
+                )}
+              >
+                {sortLabels.newest}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTxSort('OLDEST')}
+                className={cn(
+                  'rounded-[9px] px-2.5 py-[7px] text-[11px] font-semibold transition-all sm:px-3 sm:text-[12px]',
+                  txSort === 'OLDEST'
+                    ? 'bg-gradient-to-r from-blue-600 to-violet-500 text-white shadow-sm'
+                    : 'text-muted hover:text-ink',
+                )}
+              >
+                {sortLabels.oldest}
+              </button>
             </div>
+            <ExpandableSearch
+              value={query}
+              onChange={setQuery}
+              placeholder={`Search ${meta.label.toLowerCase()}…`}
+              ariaLabel={`Search ${meta.label.toLowerCase()}`}
+              expandedClassName="w-full sm:w-52"
+              inputClassName="text-[14px]"
+            />
             <button
               onClick={() => runExport('csv')} disabled={exporting !== ''}
               className="inline-flex items-center gap-2 rounded-[11px] border-[0.5px] border-slate-200/80 bg-white px-3.5 py-[9px] text-[13.5px] font-semibold text-ink/80 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-white/[.08] dark:bg-surface dark:hover:bg-white/[.03]"
@@ -1176,12 +1401,23 @@ export default function Reports() {
           />
 
           {/* Period */}
-          <FilterCard icon={<CalendarRange size={16} />} title="Period" color="amber" active={draft.period !== 'ALL'}>
+          <FilterCard
+            icon={<CalendarRange size={16} />}
+            title="Period"
+            color="amber"
+            active={draft.period !== 'ALL' || Boolean(draft.dateFrom || draft.dateTo)}
+          >
             <div className="grid grid-cols-2 gap-2">
               {PERIODS.map((p) => (
                 <button
                   key={p.key}
-                  onClick={() => setDraft({ ...draft, period: p.key })}
+                  onClick={() => setDraft({
+                    ...draft,
+                    period: p.key,
+                    ...(p.key === 'CUSTOM' && !draft.dateFrom && !draft.dateTo
+                      ? { dateFrom: thisMonthStartISO(), dateTo: todayISO() }
+                      : p.key !== 'CUSTOM' ? { dateFrom: '', dateTo: '' } : {}),
+                  })}
                   className={cn(
                     'rounded-lg border-[0.5px] px-3 py-2 text-[13px] font-semibold transition-all',
                     draft.period === p.key
@@ -1193,6 +1429,23 @@ export default function Reports() {
                 </button>
               ))}
             </div>
+            {draft.period === 'CUSTOM' && (
+              <div className="mt-3 grid grid-cols-1 gap-3 border-t border-slate-200/70 pt-3 dark:border-white/[.08] sm:grid-cols-2">
+                <DatePicker
+                  label="From"
+                  value={draft.dateFrom}
+                  onChange={(e) => setDraft({ ...draft, period: 'CUSTOM', dateFrom: e.target.value })}
+                />
+                <DatePicker
+                  label="To"
+                  value={draft.dateTo}
+                  onChange={(e) => setDraft({ ...draft, period: 'CUSTOM', dateTo: e.target.value })}
+                />
+                <p className="sm:col-span-2 text-[11px] leading-relaxed text-muted">
+                  Pick one date for a single day, or a start and end for a range. Rows outside the range are hidden from preview and export.
+                </p>
+              </div>
+            )}
           </FilterCard>
 
           {/* Loan-only: status + type */}

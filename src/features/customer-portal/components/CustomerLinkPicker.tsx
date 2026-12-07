@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useData } from '@/mock/DataContext';
 import { findPortalUserForCustomer } from '@/lib/mockUsers';
 import { cn } from '@/lib/utils';
-import { Search } from 'lucide-react';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 
 interface Props {
   /** User being edited; omit when creating a new portal account. */
@@ -36,16 +36,15 @@ export function CustomerLinkPicker({ portalUserId, selectedCustomerId, onChange 
         <p className="mt-0.5 text-[11px] text-white/80">Portal login sees only this borrower&apos;s loans and statements.</p>
       </div>
       <div className="border-b border-slate-100 bg-surface px-3 py-2 dark:border-white/[.06]">
-        <div className="relative">
-          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-          <input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search name, code, mobile…"
-            className="w-full rounded-xl border border-slate-200/90 bg-surface py-2 pl-9 pr-3 text-[13px] text-ink outline-none focus:border-primary/40 dark:border-white/[.08]"
-          />
-        </div>
+        <ExpandableSearch
+          value={q}
+          onChange={setQ}
+          size="sm"
+          expandedClassName="w-full"
+          placeholder="Search name, code, mobile…"
+          ariaLabel="Search customers to link"
+          inputClassName="text-[13px]"
+        />
       </div>
       <ul className="max-h-[220px] overflow-y-auto divide-y divide-slate-100 dark:divide-white/[.05]">
         {customers.length === 0 ? (

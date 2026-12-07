@@ -22,9 +22,13 @@ import {
 } from '@/features/customer-portal/paymentProofStore';
 import { paymentProofSubmissionMeta } from '@/features/customer-portal/paymentProofDisplay';
 
+import type { ReportTxSort } from '@/lib/agentCollectionReport';
+import { sortByTransactionDate } from '@/lib/transactionSort';
+
 interface Props {
   canReview: boolean;
   onOpenLoan?: (loanId: number) => void;
+  txSort?: ReportTxSort;
 }
 
 function ProofStatusBadge({ status }: { status: PaymentProofRecord['status'] }) {
@@ -378,7 +382,7 @@ function PaymentProofCard({
   );
 }
 
-export function CustomerPortalProofsPanel({ canReview, onOpenLoan }: Props) {
+export function CustomerPortalProofsPanel({ canReview, onOpenLoan, txSort = 'NEWEST' }: Props) {
   const toast = useToast();
   const d = useData();
   const recovery = useRecovery();
@@ -393,7 +397,15 @@ export function CustomerPortalProofsPanel({ canReview, onOpenLoan }: Props) {
     return () => window.removeEventListener(PAYMENT_PROOF_SUBMITTED_EVENT, onChange);
   }, [refresh]);
 
-  const proofs = useMemo(() => listPaymentProofs(), [tick]);
+  const proofs = useMemo(
+    () => sortByTransactionDate(
+      listPaymentProofs(),
+      (p) => p.submittedAt.slice(0, 10),
+      (p) => p.id,
+      txSort,
+    ),
+    [tick, txSort],
+  );
   const pendingCount = useMemo(() => proofs.filter((p) => p.status === 'pending').length, [proofs]);
 
   const customerName = (customerId: number) =>

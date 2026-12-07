@@ -12,6 +12,8 @@ import { CalendarClock, Inbox, Trash2 } from 'lucide-react';
 import { ADMIN_DISMISSALS_CHANGED, isRecoverySubmissionDismissed } from '@/lib/adminDismissals';
 import { removeSubmissionFromAdminQueue } from '../recoveryStore';
 import { cn } from '@/lib/utils';
+import type { ReportTxSort } from '@/lib/agentCollectionReport';
+import { sortByTransactionDate } from '@/lib/transactionSort';
 
 function PtpMeta({ label, children, ellipsis, title }: { label: string; children: ReactNode; ellipsis?: boolean; title?: string }) {
   return (
@@ -118,7 +120,7 @@ function PromiseToPayCard({
   );
 }
 
-export function RecoveryPtpPanel() {
+export function RecoveryPtpPanel({ txSort = 'NEWEST' }: { txSort?: ReportTxSort }) {
   const { submissions, refresh } = useRecovery();
   const d = useData();
   const toast = useToast();
@@ -130,14 +132,14 @@ export function RecoveryPtpPanel() {
     return () => window.removeEventListener(ADMIN_DISMISSALS_CHANGED, onDismiss);
   }, []);
 
-  const promises = useMemo(
-    () => submissions.filter(
+  const promises = useMemo(() => {
+    const rows = submissions.filter(
       (s): s is PromiseSubmission => s.type === 'PROMISE_TO_PAY'
         && isActiveOpenPromise(s)
         && !isRecoverySubmissionDismissed(s.id),
-    ),
-    [submissions, dismissTick],
-  );
+    );
+    return sortByTransactionDate(rows, (s) => s.createdAt.slice(0, 10), (s) => s.id, txSort);
+  }, [submissions, dismissTick, txSort]);
 
   const customerIdFor = (loanId: number) => d.loans.find((l) => l.id === loanId)?.customerId ?? loanId;
 

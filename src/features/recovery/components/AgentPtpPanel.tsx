@@ -20,6 +20,8 @@ import {
   type PtpTiming,
   PTP_FOLLOW_UP_AFTER_DAYS,
 } from '@/lib/recoveryPtp';
+import type { ReportTxSort } from '@/lib/agentCollectionReport';
+import { sortByTransactionDate } from '@/lib/transactionSort';
 
 type PtpFilter = 'ALL' | PtpTiming;
 
@@ -126,6 +128,7 @@ interface Props {
   onCollect: (loanId: number) => void;
   onFulfill: (id: string) => void;
   onCancel: (id: string) => void;
+  txSort?: ReportTxSort;
 }
 
 const FILTER_OPTS: { key: PtpFilter; label: string }[] = [
@@ -145,6 +148,7 @@ export function AgentPtpPanel({
   onCollect,
   onFulfill,
   onCancel,
+  txSort = 'NEWEST',
 }: Props) {
   const d = useData();
   const q = search.trim().toLowerCase();
@@ -154,12 +158,12 @@ export function AgentPtpPanel({
     if (filter !== 'ALL') {
       rows = rows.filter((p) => classifyPtpTiming(p.promiseDate) === filter);
     }
-    if (!q) return rows;
-    return rows.filter((p) =>
+    const narrowed = !q ? rows : rows.filter((p) =>
       p.customerName.toLowerCase().includes(q)
       || p.loanNumber.toLowerCase().includes(q)
       || p.promiseDate.includes(q));
-  }, [promises, agentUserId, filter, q]);
+    return sortByTransactionDate(narrowed, (p) => p.createdAt.slice(0, 10), (p) => p.id, txSort);
+  }, [promises, agentUserId, filter, q, txSort]);
 
   const counts = useMemo(() => {
     const mine = promises.filter((p) => p.agentUserId === agentUserId);

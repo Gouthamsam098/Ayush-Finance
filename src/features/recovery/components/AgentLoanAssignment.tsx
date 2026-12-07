@@ -3,7 +3,7 @@ import { useData } from '@/mock/DataContext';
 import { loanIdsAssignedToOtherAgents } from '@/features/recovery/recoveryStore';
 import { cn } from '@/lib/utils';
 import { inr } from '@/lib/format';
-import { Search } from 'lucide-react';
+import { ExpandableSearch } from '@/components/ui/expandable-search';
 
 interface Props {
   /** User being edited; omit when creating a new recovery agent. */
@@ -48,15 +48,14 @@ export function AgentLoanAssignment({ agentUserId, selectedLoanIds, onChange }: 
         <p className="text-[11px] text-white/80">Only these accounts appear in the agent&apos;s Collections view.</p>
       </div>
       <div className="border-b border-slate-100 p-3 dark:border-white/[.06]">
-        <div className="relative">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search loan or customer…"
-            className="h-10 w-full rounded-xl border border-slate-200 bg-surface pl-9 pr-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-white/[.08]"
-          />
-        </div>
+        <ExpandableSearch
+          value={q}
+          onChange={setQ}
+          expandedClassName="w-full"
+          placeholder="Search loan or customer…"
+          ariaLabel="Search loans to assign"
+          inputClassName="text-sm"
+        />
       </div>
       <div className="max-h-[280px] overflow-y-auto divide-y divide-slate-100 dark:divide-white/[.05]">
         {activeLoans.length === 0 ? (
