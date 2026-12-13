@@ -32,7 +32,7 @@ func (s *Service) Get(ctx context.Context) ([]domain.LoanTypeUPI, error) {
 // Save validates and stores all six rows together, with an audit entry in the
 // same transaction.
 func (s *Service) Save(ctx context.Context, in map[domain.LoanType]domain.LoanTypeUPIInput, by *int64) ([]domain.LoanTypeUPI, error) {
-	rows, err := domain.ValidateLoanTypeUPIs(in)
+	save, clear, err := domain.ValidateLoanTypeUPIs(in)
 	if err != nil {
 		return nil, err
 	}
@@ -41,12 +41,15 @@ func (s *Service) Save(ctx context.Context, in map[domain.LoanType]domain.LoanTy
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := s.repo.ReplaceAllTx(ctx, tx, rows, by); err != nil {
+	if err := s.repo.DeleteTypesTx(ctx, tx, clear); err != nil {
+		return nil, err
+	}
+	if err := s.repo.ReplaceAllTx(ctx, tx, save, by); err != nil {
 		return nil, err
 	}
 	if s.audits != nil {
 		after := map[string]any{}
-		for _, r := range rows {
+		for _, r := range save {
 			after[string(r.LoanType)] = map[string]string{"payee_vpa": r.PayeeVPA, "payee_name": r.PayeeName}
 		}
 		if err := s.audits.RecordTx(ctx, tx, audit.Entry{
@@ -58,5 +61,5 @@ func (s *Service) Save(ctx context.Context, in map[domain.LoanType]domain.LoanTy
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return rows, nil
+	return save, nil
 }

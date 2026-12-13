@@ -5,7 +5,7 @@ import {
 import { buildSchedule, type ScheduleRow } from '@/lib/loanSchedule';
 import { addDays, fmtDate, todayISO } from '@/lib/format';
 import { config } from '@/lib/config';
-import { upiForLoanType, type LoanTypeUpiMap } from '@/lib/loanTypeUpi';
+import { payDetailsForLoanType, type LoanTypeUpiMap } from '@/lib/loanTypeUpi';
 import { companySubtitle, STATEMENT_COMPANY, supportContactLine } from './statementTheme';
 
 export type ScheduleRowStatus = 'paid' | 'next' | 'upcoming' | 'settled';
@@ -51,7 +51,7 @@ export interface StatementModel {
   totals: { instalment: number; principal: number; interest: number };
   principalPct: number;
   interestPct: number;
-  pay: { upiId: string; payeeName: string; accountNo: string; ifsc: string; accountName: string };
+  pay: { upiId: string; payeeName: string; bankName: string; accountNo: string; ifsc: string; accountName: string };
   notes: string[];
   tableInstalmentHeader: string;
 }
@@ -199,14 +199,19 @@ export function buildStatementModel(input: BuildStatementInput): StatementModel 
   const rateLabel = `${(loan.rate ?? 0).toFixed(2)}% flat`;
 
   const map = input.loanTypeUpiMap;
-  const typeUpi = map ? upiForLoanType(map, loan.type) : null;
-  const rowUpi = map?.[loan.type];
+  const typePay = map ? payDetailsForLoanType(map, loan.type) : null;
+  const rowPay = map?.[loan.type];
   const pay = {
-    upiId: typeUpi?.payeeVpa || rowUpi?.payeeVpa?.trim() || config.merchantUpiVpa,
-    payeeName: typeUpi?.payeeName || rowUpi?.payeeName?.trim() || config.merchantPayeeName,
-    accountNo: (import.meta.env.VITE_STATEMENT_BANK_ACCOUNT as string) || '—',
-    ifsc: (import.meta.env.VITE_STATEMENT_BANK_IFSC as string) || '—',
-    accountName: (import.meta.env.VITE_STATEMENT_BANK_ACCOUNT_NAME as string) || STATEMENT_COMPANY.legalName,
+    upiId: typePay?.payeeVpa || rowPay?.payeeVpa?.trim() || config.merchantUpiVpa,
+    payeeName: typePay?.payeeName || rowPay?.payeeName?.trim() || config.merchantPayeeName,
+    bankName: typePay?.bankName || rowPay?.bankName?.trim()
+      || (import.meta.env.VITE_STATEMENT_BANK_NAME as string) || '—',
+    accountNo: typePay?.accountNo || rowPay?.accountNo?.trim()
+      || (import.meta.env.VITE_STATEMENT_BANK_ACCOUNT as string) || '—',
+    ifsc: typePay?.ifsc || rowPay?.ifsc?.trim()
+      || (import.meta.env.VITE_STATEMENT_BANK_IFSC as string) || '—',
+    accountName: typePay?.payeeName || rowPay?.payeeName?.trim()
+      || (import.meta.env.VITE_STATEMENT_BANK_ACCOUNT_NAME as string) || STATEMENT_COMPANY.legalName,
   };
 
   const instalmentLabel = interestOnly ? 'Interest / period' : emi ? 'Monthly EMI' : 'Instalment';

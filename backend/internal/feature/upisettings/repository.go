@@ -41,6 +41,16 @@ func (r *Repository) List(ctx context.Context) ([]domain.LoanTypeUPI, error) {
 	return out, rows.Err()
 }
 
+// DeleteTypesTx removes stored rows for loan types the admin cleared.
+func (r *Repository) DeleteTypesTx(ctx context.Context, tx pgx.Tx, types []domain.LoanType) error {
+	for _, t := range types {
+		if _, err := tx.Exec(ctx, `DELETE FROM loan_type_upi WHERE loan_type = $1`, string(t)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ReplaceAllTx writes every row (insert or update) inside tx.
 func (r *Repository) ReplaceAllTx(ctx context.Context, tx pgx.Tx, rows []domain.LoanTypeUPI, by *int64) error {
 	for _, row := range rows {

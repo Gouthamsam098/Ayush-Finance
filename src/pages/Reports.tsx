@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { FilterCard, SegGroup, Seg, MatchPreview } from '@/components/ui/filter-kit';
 import { DatePicker } from '@/components/ui/date-picker';
 import { ExpandableSearch } from '@/components/ui/expandable-search';
+import { TransactionSortToggle } from '@/components/ui/transaction-sort-toggle';
 import { useToast } from '@/components/ui/toast';
 import { PageHeader, HeaderGhostButton } from '@/components/layout/PageHeader';
 // Only the TYPE is imported statically (types are erased at build time, so this
@@ -138,20 +139,6 @@ function sortLoans(rows: Loan[], sort: ReportTxSort): Loan[] {
 
 function sortCustomers(rows: Customer[], sort: ReportTxSort): Customer[] {
   return [...rows].sort((a, b) => cmpIsoDateThenId(a.createdAt ?? '', a.id, b.createdAt ?? '', b.id, sort));
-}
-
-function reportSortLabels(tab: ReportKey): { newest: string; oldest: string } {
-  switch (tab) {
-    case 'collections':
-    case 'expenses':
-      return { newest: 'Latest transaction', oldest: 'Oldest transaction' };
-    case 'agents':
-      return { newest: 'Latest collection', oldest: 'Oldest collection' };
-    case 'loans':
-      return { newest: 'Latest loan date', oldest: 'Oldest loan date' };
-    case 'customers':
-      return { newest: 'Latest joined', oldest: 'Oldest joined' };
-  }
 }
 
 const AGENT_KPI_VISUAL: Record<string, { accent: string; icon: typeof Receipt }> = {
@@ -535,8 +522,6 @@ export default function Reports() {
     collector: filters.collector,
     txSort,
   };
-  const sortLabels = reportSortLabels(tab);
-
   // Preview report — client-side over loaded lists (instant, no fetch).
   const report = useMemo(
     () => buildReport(tab, { customers: d.customers, loans: d.loans, collections: d.collections, expenses: d.expenses }, buildArgs),
@@ -808,36 +793,7 @@ export default function Reports() {
                 )}
               </div>
             )}
-            <div
-              className="inline-flex rounded-[11px] border-[0.5px] border-slate-200/80 bg-white p-0.5 dark:border-white/[.08] dark:bg-surface"
-              role="group"
-              aria-label="Sort order"
-            >
-              <button
-                type="button"
-                onClick={() => setTxSort('NEWEST')}
-                className={cn(
-                  'rounded-[9px] px-2.5 py-[7px] text-[11px] font-semibold transition-all sm:px-3 sm:text-[12px]',
-                  txSort === 'NEWEST'
-                    ? 'bg-gradient-to-r from-blue-600 to-violet-500 text-white shadow-sm'
-                    : 'text-muted hover:text-ink',
-                )}
-              >
-                {sortLabels.newest}
-              </button>
-              <button
-                type="button"
-                onClick={() => setTxSort('OLDEST')}
-                className={cn(
-                  'rounded-[9px] px-2.5 py-[7px] text-[11px] font-semibold transition-all sm:px-3 sm:text-[12px]',
-                  txSort === 'OLDEST'
-                    ? 'bg-gradient-to-r from-blue-600 to-violet-500 text-white shadow-sm'
-                    : 'text-muted hover:text-ink',
-                )}
-              >
-                {sortLabels.oldest}
-              </button>
-            </div>
+            <TransactionSortToggle value={txSort} onChange={setTxSort} />
             <ExpandableSearch
               value={query}
               onChange={setQuery}

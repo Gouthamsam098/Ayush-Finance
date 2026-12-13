@@ -1,13 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { LoanType } from '@/mock/DataContext';
 import {
-  isLoanTypeUpiComplete,
+  hasAnyLoanTypeUpiConfigured,
   upiForLoanType,
   type LoanTypeUpiRow,
 } from '@/lib/loanTypeUpi';
 import type { LoanTypeUpiMap } from '@/lib/loanTypeUpi';
 import {
-  LOAN_TYPE_UPI_CHANGED, isLoanTypeUpiSettled, readLoanTypeUpiMap, refreshLoanTypeUpi,
+  LOAN_TYPE_UPI_CHANGED,
+  LOAN_TYPE_UPI_STORAGE_KEYS,
+  isLoanTypeUpiSettled,
+  readLoanTypeUpiMap,
+  refreshLoanTypeUpi,
 } from '@/lib/loanTypeUpiStore';
 
 interface LoanTypeUpiContextValue {
@@ -38,7 +42,9 @@ export function LoanTypeUpiProvider({ children }: { children: React.ReactNode })
   useEffect(() => {
     const onChange = () => refresh();
     const onStorage = (e: StorageEvent) => {
-      if (e.key === 'anush.settings.loanTypeUpi' || e.key === null) refresh();
+      if (e.key === null || (e.key && LOAN_TYPE_UPI_STORAGE_KEYS.includes(e.key as typeof LOAN_TYPE_UPI_STORAGE_KEYS[number]))) {
+        refresh();
+      }
     };
     window.addEventListener(LOAN_TYPE_UPI_CHANGED, onChange);
     window.addEventListener('storage', onStorage);
@@ -48,7 +54,7 @@ export function LoanTypeUpiProvider({ children }: { children: React.ReactNode })
     };
   }, [refresh]);
 
-  const complete = useMemo(() => isLoanTypeUpiComplete(map), [map]);
+  const complete = useMemo(() => hasAnyLoanTypeUpiConfigured(map), [map]);
 
   const credentialsFor = useCallback(
     (loanType: LoanType) => upiForLoanType(map, loanType),

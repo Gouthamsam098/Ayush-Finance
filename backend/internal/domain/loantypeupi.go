@@ -22,7 +22,7 @@ type LoanTypeUPIInput struct {
 }
 
 // UPILoanTypes is every loan type, in the order the Settings form shows them.
-// All six must be set together: the portal offers UPI only when they are.
+// The portal offers UPI per type when that row is configured (at least one required).
 var UPILoanTypes = []LoanType{
 	LoanDailyCollection, LoanDailyInterest, LoanMonthlyInterest, LoanFlexible, LoanVehicle, LoanProperty,
 }
@@ -61,26 +61,32 @@ func validatePayeeName(name string) string {
 	return ""
 }
 
-// ValidateLoanTypeUPIs checks the admin's settings: every loan type needs a
-// valid UPI ID and payee name, and nothing else may be sent. Field errors are
-// keyed "<LOAN_TYPE>.payee_vpa" / "<LOAN_TYPE>.payee_name". Returns the rows
-// normalised (UPI ID lowercased, both trimmed), in UPILoanTypes order.
-func ValidateLoanTypeUPIs(in map[LoanType]LoanTypeUPIInput) ([]LoanTypeUPI, error) {
+// ValidateLoanTypeUPIs checks admin settings: each loan type is either unset
+// (both VPA and payee name blank) or fully valid. At least one type must be
+// configured. Field errors are keyed "<LOAN_TYPE>.payee_vpa" /
+// "<LOAN_TYPE>.payee_name". Returns rows to save (normalised) and types to
+// clear from storage, in UPILoanTypes order for saves.
+func ValidateLoanTypeUPIs(in map[LoanType]LoanTypeUPIInput) (save []LoanTypeUPI, clear []LoanType, err error) {
 	fields := map[string]string{}
 	known := map[LoanType]bool{}
-	out := make([]LoanTypeUPI, 0, len(UPILoanTypes))
+	save = make([]LoanTypeUPI, 0, len(UPILoanTypes))
+	clear = make([]LoanType, 0, len(UPILoanTypes))
 	for _, t := range UPILoanTypes {
 		known[t] = true
 		row := in[t]
 		vpa := NormalizeUPIVPA(row.PayeeVPA)
 		name := strings.TrimSpace(row.PayeeName)
+		if vpa == "" && name == "" {
+			clear = append(clear, t)
+			continue
+		}
 		if msg := validateUPIVPA(vpa); msg != "" {
 			fields[string(t)+".payee_vpa"] = msg
 		}
 		if msg := validatePayeeName(name); msg != "" {
 			fields[string(t)+".payee_name"] = msg
 		}
-		out = append(out, LoanTypeUPI{LoanType: t, PayeeVPA: vpa, PayeeName: name})
+		save = append(save, LoanTypeUPI{LoanType: t, PayeeVPA: vpa, PayeeName: name})
 	}
 	for t := range in {
 		if !known[t] {
@@ -88,7 +94,10 @@ func ValidateLoanTypeUPIs(in map[LoanType]LoanTypeUPIInput) ([]LoanTypeUPI, erro
 		}
 	}
 	if len(fields) > 0 {
-		return nil, NewValidation("Fill a valid UPI ID and payee name for every loan type.", fields)
+		return nil, nil, NewValidation("Complete every field for loan types you started, or clear those rows.", fields)
 	}
-	return out, nil
+	if len(save) == 0 {
+		return nil, nil, NewValidation("Add UPI details for at least one loan type.", map[string]string{})
+	}
+	return save, clear, nil
 }

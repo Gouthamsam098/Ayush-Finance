@@ -1,5 +1,14 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import {
+  PDF_MARGIN,
+  STMT_RGB,
+  drawPdfBrandFooter,
+  drawPdfBrandHeader,
+  drawPdfKpiCards,
+  pdfContentWidth,
+  rs,
+} from '@/lib/statement/pdfLayout';
 
 export interface ReportSummaryItem { label: string; value: string; }
 export interface ReportParams {
@@ -42,31 +51,6 @@ const C = {
   amberBg: [255, 251, 235] as [number, number, number],
   white: [255, 255, 255] as [number, number, number],
 };
-
-/** Horizontal brand gradient inside a rounded rect. jsPDF has no gradient fill,
- *  so it is painted as thin vertical slices clipped to a rounded path — the
- *  same #022999 → #0538CC → #0AA8F8 ramp as the on-screen Statement header. */
-function gradientBand(doc: jsPDF, x: number, y: number, w: number, h: number, r = 8) {
-  const [r1, g1, b1] = C.brandDark;
-  const [r2, g2, b2] = C.brandMid;
-  const [r3, g3, b3] = C.brandLight;
-  doc.saveGraphicsState();
-  // Clip to the rounded rect so the slices can't spill past the corners.
-  doc.roundedRect(x, y, w, h, r, r, null as unknown as string);
-  doc.clip();
-  doc.discardPath();
-  const steps = Math.max(1, Math.ceil(w));
-  for (let i = 0; i < steps; i++) {
-    const t = i / (steps - 1 || 1);
-    // Two-leg ramp: dark → mid over the first half, mid → light over the second.
-    const [cr, cg, cb] = t < 0.5
-      ? [r1 + (r2 - r1) * (t / 0.5), g1 + (g2 - g1) * (t / 0.5), b1 + (b2 - b1) * (t / 0.5)]
-      : [r2 + (r3 - r2) * ((t - 0.5) / 0.5), g2 + (g3 - g2) * ((t - 0.5) / 0.5), b2 + (b3 - b2) * ((t - 0.5) / 0.5)];
-    doc.setFillColor(cr, cg, cb);
-    doc.rect(x + i, y, 1.5, h, 'F');
-  }
-  doc.restoreGraphicsState();
-}
 
 /** A small filled pill with a leading dot — the PDF twin of StatusPill. */
 function statusPill(doc: jsPDF, label: string, x: number, y: number, bg: [number, number, number], fg: [number, number, number], dot: [number, number, number]) {
@@ -113,38 +97,17 @@ function detailRows(fields: ReportSummaryItem[]): string[][] {
 export function buildLedgerReportPDF(p: ReportParams): jsPDF {
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
-  const margin = 40;
-  let y = 40;
+  const margin = PDF_MARGIN;
   const title = p.documentTitle ?? 'Payment Schedule';
+  const genStamp = `Generated ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} · ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
+
+  let y = drawPdfBrandHeader(doc, 40, {
+    documentTitle: title,
+    documentMeta: `${p.loanTypeLabel} · Loan date ${p.loanDate} · ${genStamp}`,
+    companyMeta: `${p.customerName} · ${p.loanNumber} · ${p.customerMobile}`,
+  });
 
   const contentW = pageWidth - margin * 2;
-
-  // ── Brand header band — the printed twin of the Statement tab's gradient
-  // header: title + loan type on the left, borrower + loan number on the right.
-  const bandH = 74;
-  gradientBand(doc, margin, y, contentW, bandH, 10);
-  const cx = pageWidth / 2;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(15);
-  doc.setTextColor(...C.white);
-  doc.text(title, cx, y + 24, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.text(`${p.loanTypeLabel}  ·  Loan date ${p.loanDate}`, cx, y + 40, { align: 'center' });
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11.5);
-  doc.text(p.customerName, cx, y + 50, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text(`${p.loanNumber}  ·  ${p.customerMobile}`, cx, y + 62, { align: 'center' });
-  y += bandH + 8;
-  doc.setFontSize(7.5);
-  doc.setTextColor(...C.muted);
-  doc.text(
-    `Generated ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} · ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`,
-    cx, y, { align: 'center' },
-  );
-  y += 14;
 
   // Borrower / loan detail grid (Statement tab two-column fields)
   if (p.detailFields && p.detailFields.length) {
@@ -280,15 +243,7 @@ export function buildLedgerReportPDF(p: ReportParams): jsPDF {
       }
     },
     didDrawPage: () => {
-      const h = doc.internal.pageSize.getHeight();
-      // Footer rule + confidentiality note + page number.
-      doc.setDrawColor(...C.hair);
-      doc.setLineWidth(0.5);
-      doc.line(margin, h - 30, pageWidth - margin, h - 30);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.setTextColor(...C.faint);
-      doc.text(`${title} — Confidential  ·  Page ${doc.getNumberOfPages()}`, pageWidth / 2, h - 16, { align: 'center' });
+      drawPdfBrandFooter(doc, title);
     },
   });
 
@@ -309,56 +264,27 @@ export interface DatasetReportParams {
 }
 
 export function buildDatasetReportPDF(p: DatasetReportParams): jsPDF {
-  // Landscape A4 — dataset tables are wide.
+  // Landscape keeps wide portfolio tables readable; chrome matches statement PDF.
   const doc = new jsPDF({ unit: 'pt', format: 'a4', orientation: 'landscape' });
   const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 40;
-  let y = 38;
-
-  // Generated stamp (right)
   const genStamp = `Generated ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} · ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(148, 163, 184);
-  const cx = pageWidth / 2;
-  doc.text(genStamp, cx, y, { align: 'center' });
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(15);
-  doc.setTextColor(15, 23, 42);
-  doc.text(p.title, cx, y + 14, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text(p.subtitle, cx, y + 30, { align: 'center' });
-  y += 44;
+  let y = drawPdfBrandHeader(doc, 40, {
+    documentTitle: p.title,
+    documentMeta: `${p.subtitle} · ${genStamp}`,
+  });
 
-  // Optional KPI summary strip (label row + value row)
   if (p.summary && p.summary.length) {
-    autoTable(doc, {
-      startY: y,
-      margin: { left: margin, right: margin },
-      body: [
-        p.summary.map((s) => s.label),
-        p.summary.map((s) => safeValue(s.value)),
-      ],
-      theme: 'plain',
-      styles: { fontSize: 8.5, cellPadding: { top: 3, bottom: 1, left: 6, right: 6 }, ...TABLE_CENTER },
-      didParseCell: (data) => {
-        data.cell.styles.halign = 'center';
-        if (data.row.index === 1) { data.cell.styles.textColor = [15, 23, 42]; data.cell.styles.fontStyle = 'bold'; data.cell.styles.fontSize = 11; }
-        else { data.cell.styles.textColor = [100, 116, 139]; data.cell.styles.fontStyle = 'normal'; data.cell.styles.fontSize = 7.5; }
-      },
-    });
-    // @ts-expect-error lastAutoTable is attached by the plugin at runtime
-    y = doc.lastAutoTable.finalY + 14;
+    y = drawPdfKpiCards(doc, y, p.summary);
   }
 
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(...STMT_RGB.navy);
+  doc.text('Records', PDF_MARGIN, y);
+  y += 10;
+
   const rightCols = new Set(p.rightAlignCols ?? []);
-  // Totals for the money columns the caller flagged as right-aligned. A column
-  // whose cells aren't parseable numbers (e.g. a mode/status column) is skipped
-  // rather than printed as 0.
   const parseAmt = (v: string | number): number | null => {
     const s = String(v).replace(/rs\.?|₹|,|\s/gi, '');
     return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : null;
@@ -372,27 +298,69 @@ export function buildDatasetReportPDF(p: DatasetReportParams): jsPDF {
       return `Rs.${sum.toLocaleString('en-IN')}`;
     })
     : null;
+
+  const tableBottom = 48;
   autoTable(doc, {
     startY: y,
-    margin: { left: margin, right: margin, bottom: 34 },
+    margin: { left: PDF_MARGIN, right: PDF_MARGIN, bottom: tableBottom },
     head: [p.tableHead],
-    body: p.tableBody.map((row) => row.map(safeValue)),
-    foot: datasetTotals ? [datasetTotals] : undefined,
+    body: p.tableBody.map((row) => row.map((c) => rs(safeValue(c)))),
+    foot: datasetTotals ? [datasetTotals.map((c) => rs(c))] : undefined,
     showFoot: datasetTotals ? 'lastPage' : 'never',
-    theme: 'grid',
-    styles: { fontSize: 7.8, cellPadding: 4.5, lineColor: [226, 232, 240], lineWidth: 0.5, overflow: 'linebreak', ...TABLE_CENTER },
-    headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8, ...TABLE_CENTER },
-    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold', fontSize: 8.2, cellPadding: 5, lineColor: [226, 232, 240], lineWidth: 0.5, ...TABLE_CENTER },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
+    theme: 'plain',
+    styles: {
+      fontSize: 7.5,
+      cellPadding: 4,
+      textColor: STMT_RGB.ink,
+      lineColor: STMT_RGB.hair,
+      lineWidth: 0.4,
+      overflow: 'linebreak',
+      halign: 'left',
+    },
+    headStyles: {
+      fillColor: STMT_RGB.navy,
+      textColor: STMT_RGB.white,
+      fontStyle: 'bold',
+      fontSize: 7,
+      halign: 'left',
+    },
+    footStyles: {
+      fillColor: STMT_RGB.white,
+      textColor: STMT_RGB.navy,
+      fontStyle: 'bold',
+      fontSize: 8,
+      halign: 'left',
+    },
+    alternateRowStyles: { fillColor: STMT_RGB.soft },
     didParseCell: (data) => {
-      data.cell.styles.halign = 'center';
+      if (rightCols.has(data.column.index)) {
+        data.cell.styles.halign = 'right';
+      } else if (data.column.index === 0) {
+        data.cell.styles.halign = 'left';
+      }
+      if (data.section === 'foot' && data.column.index > 0 && rightCols.has(data.column.index)) {
+        data.cell.styles.halign = 'right';
+      }
     },
     didDrawPage: () => {
-      doc.setFontSize(8);
-      doc.setTextColor(148, 163, 184);
-      doc.text(`Anush Finserv — Confidential  ·  Page ${doc.getNumberOfPages()}`, pageWidth / 2, pageHeight - 14, { align: 'center' });
+      drawPdfBrandFooter(doc, p.title);
     },
   });
+
+  // Closing line on the last page only — same legal note as the statement PDF.
+  // @ts-expect-error jspdf-autotable runtime
+  const endY = doc.lastAutoTable?.finalY as number | undefined;
+  if (endY != null && endY < doc.internal.pageSize.getHeight() - 64) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...STMT_RGB.mute);
+    doc.text(
+      'This is a computer-generated report and does not require a signature.',
+      pageWidth / 2,
+      Math.min(endY + 20, doc.internal.pageSize.getHeight() - 52),
+      { align: 'center', maxWidth: pdfContentWidth(doc) },
+    );
+  }
 
   return doc;
 }
@@ -431,35 +399,17 @@ export interface OverdueNoticeParams {
 export function buildOverdueNoticePDF(p: OverdueNoticeParams): jsPDF {
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
-  const margin = 40;
+  const margin = PDF_MARGIN;
   const contentW = pageWidth - margin * 2;
-  let y = 40;
-
-  // ── Brand header band ──
-  const bandH = 74;
-  gradientBand(doc, margin, y, contentW, bandH, 10);
   const cx = pageWidth / 2;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(15);
-  doc.setTextColor(...C.white);
-  doc.text('Payment Reminder', cx, y + 24, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.text(`${p.loanTypeLabel}  ·  Loan date ${p.loanDate}`, cx, y + 40, { align: 'center' });
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11.5);
-  doc.text(p.customerName, cx, y + 52, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text(`${p.loanNumber}  ·  ${p.customerMobile}`, cx, y + 64, { align: 'center' });
-  y += bandH + 8;
-  doc.setFontSize(7.5);
-  doc.setTextColor(...C.muted);
-  doc.text(
-    `Issued ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`,
-    cx, y, { align: 'center' },
-  );
-  y += 18;
+  const issued = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+
+  let y = drawPdfBrandHeader(doc, 40, {
+    documentTitle: 'Payment Reminder',
+    documentMeta: `${p.loanTypeLabel} · Loan date ${p.loanDate} · Issued ${issued}`,
+    companyMeta: `${p.customerName} · ${p.loanNumber} · ${p.customerMobile}`,
+  });
+  y += 6;
 
   // ── The headline: amount due, in a red callout. This is the one number the
   // reader must not miss, so it gets its own block rather than a table cell.
@@ -517,19 +467,13 @@ export function buildOverdueNoticePDF(p: OverdueNoticeParams): jsPDF {
       : { 0: { cellWidth: 60, ...TABLE_CENTER }, 2: TABLE_CENTER },
     didDrawPage: () => {
       const h = doc.internal.pageSize.getHeight();
-      // Closing note + footer rule.
-      doc.setDrawColor(...C.hair);
-      doc.setLineWidth(0.5);
-      doc.line(margin, h - 52, pageWidth - margin, h - 52);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(...C.muted);
       doc.text('Kindly clear the dues at the earliest. Please ignore this notice if payment has already been made.',
-        pageWidth / 2, h - 36, { align: 'center', maxWidth: contentW });
-      if (p.contactLine) doc.text(p.contactLine, pageWidth / 2, h - 24, { align: 'center', maxWidth: contentW });
-      doc.setFontSize(8);
-      doc.setTextColor(...C.faint);
-      doc.text(`Payment Reminder — Confidential  ·  Page ${doc.getNumberOfPages()}`, pageWidth / 2, h - 12, { align: 'center' });
+        pageWidth / 2, h - 48, { align: 'center', maxWidth: contentW });
+      if (p.contactLine) doc.text(p.contactLine, pageWidth / 2, h - 36, { align: 'center', maxWidth: contentW });
+      drawPdfBrandFooter(doc, 'Payment Reminder');
     },
   });
 

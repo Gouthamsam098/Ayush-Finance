@@ -14,7 +14,7 @@ import { CustomerDetailsCard } from '@/features/customer-portal/components/Custo
 import { CustomerLoanCard } from '@/features/customer-portal/components/CustomerLoanCard';
 import { buildLoanPortalSummary, type PortalPayPurpose } from '@/features/customer-portal/loanPortalSummary';
 import { LoanTypeUpiProvider, useLoanTypeUpi } from '@/features/customer-portal/LoanTypeUpiContext';
-import type { UpiPayCredentials } from '@/lib/upiPay';
+import type { LoanTypeUpiRow } from '@/lib/loanTypeUpi';
 
 function CustomerPortalContent() {
   const dispatch = useDispatch();
@@ -26,7 +26,7 @@ function CustomerPortalContent() {
     loan: Loan;
     amountRupees: number;
     purpose: PortalPayPurpose;
-    upi: UpiPayCredentials;
+    payDetails: LoanTypeUpiRow;
   } | null>(null);
   const today = todayISO();
 
@@ -97,18 +97,12 @@ function CustomerPortalContent() {
           <div>
             <h2 className="font-display text-[17px] font-bold text-ink">Your loans</h2>
             <p className="text-[13px] text-muted">
-              {upiComplete || !upiReady
-                ? 'Choose interest or full closure, then pay via PhonePe or Google Pay — or copy the UPI ID and pay from any UPI app.'
-                : 'UPI pay will appear here once your lender configures payment IDs for all loan types.'}
+              {upiReady && !upiComplete
+                ? 'Payments will appear here once your lender configures UPI and bank details for your loan type in Settings.'
+                : 'Choose what to pay, then use UPI or bank transfer with the details shown for your loan type.'}
             </p>
           </div>
         </div>
-
-        {upiReady && !upiComplete && activeLoans.length > 0 && (
-          <div className="rounded-xl border border-amber-300/45 bg-amber-500/[.06] px-4 py-3 text-[12px] leading-relaxed text-amber-950 dark:border-amber-500/25 dark:text-amber-100">
-            UPI payments are temporarily unavailable. Your lender must set up UPI IDs for every loan type in Settings before you can pay from the portal.
-          </div>
-        )}
 
         {loans.length === 0 ? (
           <div className="rounded-card border border-dashed border-slate-200/90 bg-surface/80 px-6 py-14 text-center dark:border-white/10">
@@ -137,12 +131,12 @@ function CustomerPortalContent() {
                   nextDue={nd}
                   overdue={overdue}
                   index={i}
-                  upiConfigured={upiComplete}
-                  upi={upiComplete ? credentialsFor(loan.type) : null}
+                  upiConfigured={!!credentialsFor(loan.type)}
+                  payDetails={credentialsFor(loan.type)}
                   onPay={(amountRupees, purpose) => {
-                    const upi = credentialsFor(loan.type);
-                    if (!upi) return;
-                    setPayTarget({ loan, amountRupees, purpose, upi });
+                    const payDetails = credentialsFor(loan.type);
+                    if (!payDetails) return;
+                    setPayTarget({ loan, amountRupees, purpose, payDetails });
                   }}
                   onStatement={() => setStatementLoan(loan)}
                 />
@@ -169,7 +163,7 @@ function CustomerPortalContent() {
           loan={payTarget.loan}
           amountRupees={payTarget.amountRupees}
           purpose={payTarget.purpose}
-          upi={payTarget.upi}
+          payDetails={payTarget.payDetails}
         />
       )}
     </div>

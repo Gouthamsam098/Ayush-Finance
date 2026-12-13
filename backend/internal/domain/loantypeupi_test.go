@@ -16,14 +16,17 @@ func fullUPIInput() map[LoanType]LoanTypeUPIInput {
 func TestValidateLoanTypeUPIsAcceptsAndNormalises(t *testing.T) {
 	in := fullUPIInput()
 	in[LoanVehicle] = LoanTypeUPIInput{PayeeVPA: "  Anush.Vehicle@OKAXIS ", PayeeName: "  Anush Vehicle  "}
-	rows, err := ValidateLoanTypeUPIs(in)
+	save, clear, err := ValidateLoanTypeUPIs(in)
 	if err != nil {
 		t.Fatalf("valid settings refused: %v", err)
 	}
-	if len(rows) != len(UPILoanTypes) {
-		t.Fatalf("got %d rows, want %d", len(rows), len(UPILoanTypes))
+	if len(save) != len(UPILoanTypes) {
+		t.Fatalf("got %d rows to save, want %d", len(save), len(UPILoanTypes))
 	}
-	for i, r := range rows {
+	if len(clear) != 0 {
+		t.Fatalf("got %d to clear, want 0", len(clear))
+	}
+	for i, r := range save {
 		if r.LoanType != UPILoanTypes[i] {
 			t.Errorf("row %d is %s, want %s (form order)", i, r.LoanType, UPILoanTypes[i])
 		}
@@ -38,7 +41,13 @@ func TestValidateLoanTypeUPIsRejectsBadRows(t *testing.T) {
 		edit  func(map[LoanType]LoanTypeUPIInput)
 		field string
 	}{
-		"missing type": {func(m map[LoanType]LoanTypeUPIInput) { delete(m, LoanFlexible) }, "FLEXIBLE.payee_vpa"},
+		"only one type": {func(m map[LoanType]LoanTypeUPIInput) {
+			only := m[LoanMonthlyInterest]
+			for t := range m {
+				delete(m, t)
+			}
+			m[LoanMonthlyInterest] = only
+		}, ""},
 		"blank vpa":    {func(m map[LoanType]LoanTypeUPIInput) { m[LoanProperty] = LoanTypeUPIInput{PayeeName: "Anush"} }, "PROPERTY.payee_vpa"},
 		"no psp": {func(m map[LoanType]LoanTypeUPIInput) {
 			m[LoanProperty] = LoanTypeUPIInput{PayeeVPA: "anush", PayeeName: "Anush"}
@@ -68,7 +77,16 @@ func TestValidateLoanTypeUPIsRejectsBadRows(t *testing.T) {
 	for name, c := range cases {
 		in := fullUPIInput()
 		c.edit(in)
-		_, err := ValidateLoanTypeUPIs(in)
+		save, _, err := ValidateLoanTypeUPIs(in)
+		if c.field == "" {
+			if err != nil {
+				t.Errorf("%s: want accept, got %v", name, err)
+			}
+			if name == "only one type" && len(save) != 1 {
+				t.Errorf("%s: want 1 row saved, got %d", name, len(save))
+			}
+			continue
+		}
 		de, ok := err.(*Error)
 		if !ok {
 			t.Errorf("%s: want a validation error, got %v", name, err)
@@ -80,10 +98,21 @@ func TestValidateLoanTypeUPIsRejectsBadRows(t *testing.T) {
 	}
 }
 
+func TestValidateLoanTypeUPIsRejectsNoneConfigured(t *testing.T) {
+	in := map[LoanType]LoanTypeUPIInput{}
+	for _, t := range UPILoanTypes {
+		in[t] = LoanTypeUPIInput{}
+	}
+	_, _, err := ValidateLoanTypeUPIs(in)
+	if err == nil {
+		t.Fatal("want error when no loan type is configured")
+	}
+}
+
 func TestValidateLoanTypeUPIsAcceptsEightyRuneName(t *testing.T) {
 	in := fullUPIInput()
 	in[LoanDailyCollection] = LoanTypeUPIInput{PayeeVPA: "a.b@ybl", PayeeName: strings.Repeat("அ", 80)}
-	if _, err := ValidateLoanTypeUPIs(in); err != nil {
+	if _, _, err := ValidateLoanTypeUPIs(in); err != nil {
 		t.Fatalf("an 80-character (non-ASCII) payee name is valid: %v", err)
 	}
 }

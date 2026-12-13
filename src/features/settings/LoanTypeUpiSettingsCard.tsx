@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
-import { Smartphone, Check, CircleDashed, Info } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Smartphone, Check, CircleDashed, Info, Landmark, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
@@ -9,9 +9,10 @@ import {
   LOAN_TYPE_UPI_ORDER,
   loanTypeUpiLabel,
   validateLoanTypeUpiMap,
-  validatePayeeName,
-  validateUpiVpa,
+  isEveryLoanTypeUpiConfigured,
+  isLoanTypeUpiRowComplete,
   type LoanTypeUpiMap,
+  type LoanTypeUpiField,
 } from '@/lib/loanTypeUpi';
 import type { LoanType } from '@/mock/DataContext';
 import {
@@ -27,15 +28,12 @@ interface Props {
   embedded?: boolean;
 }
 
-function rowIsComplete(map: LoanTypeUpiMap, type: LoanType): boolean {
-  const row = map[type];
-  return !validateUpiVpa(row.payeeVpa) && !validatePayeeName(row.payeeName);
-}
-
 const isBlank = (map: LoanTypeUpiMap) =>
-  LOAN_TYPE_UPI_ORDER.every((t) => !map[t].payeeVpa.trim() && !map[t].payeeName.trim());
+  LOAN_TYPE_UPI_ORDER.every((t) => {
+    const r = map[t];
+    return !r.payeeVpa.trim() && !r.payeeName.trim() && !r.bankName.trim() && !r.accountNo.trim() && !r.ifsc.trim();
+  });
 
-/** Nothing saved on the server yet, but this browser has the old local copy. */
 function legacyDraft(saved: LoanTypeUpiMap): LoanTypeUpiMap | null {
   return isBlank(saved) ? readLegacyLocalLoanTypeUpiMap() : null;
 }
@@ -45,6 +43,7 @@ export function LoanTypeUpiSettingsCard({ embedded }: Props) {
   const [draft, setDraft] = useState<LoanTypeUpiMap>(() => readLoanTypeUpiMap());
   const [tick, setTick] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [openType, setOpenType] = useState<LoanType | null>(LOAN_TYPE_UPI_ORDER[0]);
 
   const saved = useMemo(() => readLoanTypeUpiMap(), [tick]);
   const portalReady = useMemo(() => isPortalLoanTypeUpiReady(), [tick]);
@@ -70,14 +69,15 @@ export function LoanTypeUpiSettingsCard({ embedded }: Props) {
   );
 
   const configuredCount = useMemo(
-    () => LOAN_TYPE_UPI_ORDER.filter((t) => rowIsComplete(draft, t)).length,
+    () => LOAN_TYPE_UPI_ORDER.filter((t) => isLoanTypeUpiRowComplete(draft[t])).length,
     [draft],
   );
+  const allTypesReady = useMemo(() => isEveryLoanTypeUpiConfigured(saved), [saved]);
 
-  const setRow = useCallback((type: keyof LoanTypeUpiMap, field: 'payeeVpa' | 'payeeName', value: string) => {
+  const setRow = useCallback((type: LoanType, field: LoanTypeUpiField, value: string) => {
     setDraft((prev) => ({
       ...prev,
-      [type]: { ...prev[type], [field]: value },
+      [type]: { ...prev[type], [field]: field === 'ifsc' ? value.toUpperCase() : value },
     }));
   }, []);
 
@@ -91,7 +91,7 @@ export function LoanTypeUpiSettingsCard({ embedded }: Props) {
       return;
     }
     setTick((n) => n + 1);
-    toast('UPI settings saved — customer portal pay is enabled', 'success');
+    toast('Payment details saved — portal & statements updated', 'success');
   };
 
   const progressPct = Math.round((configuredCount / LOAN_TYPE_UPI_ORDER.length) * 100);
@@ -104,47 +104,43 @@ export function LoanTypeUpiSettingsCard({ embedded }: Props) {
             <Smartphone size={20} />
           </span>
           <div>
-            <p className="font-display text-[15px] font-bold text-ink">Customer portal · UPI by loan type</p>
+            <p className="font-display text-[15px] font-bold text-ink">Customer portal · payment by loan type</p>
             <p className="mt-1 text-[12px] leading-relaxed text-muted">
-              One UPI ID and payee name per product type. All six must be valid before borrowers can pay from the portal.
+              UPI and bank details per product. Borrowers and recovery agents see only the row that matches their loan type.
             </p>
           </div>
         </div>
       )}
 
       <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50/80 via-surface to-violet-500/[.04] p-4 dark:border-white/[.08] dark:from-white/[.02] dark:via-surface dark:to-violet-500/[.06] sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="font-display text-sm font-bold text-ink">Configuration progress</p>
-              <span
-                className={cn(
-                  'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide',
-                  portalReady
-                    ? 'bg-success/15 text-success'
-                    : 'bg-warning/15 text-warning',
-                )}
-              >
-                {configuredCount} / {LOAN_TYPE_UPI_ORDER.length}
-              </span>
-            </div>
-            <p className="mt-1 text-[12px] text-muted">
-              {portalReady
-                ? 'Borrowers see the UPI ID that matches their loan product when they pay.'
-                : 'Fill every row below. Invalid or empty fields block portal UPI.'}
-            </p>
-            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/[.08]">
-              <motion.div
-                className={cn(
-                  'h-full rounded-full',
-                  portalReady ? 'bg-success' : 'bg-gradient-to-r from-primary to-violet-500',
-                )}
-                initial={false}
-                animate={{ width: `${progressPct}%` }}
-                transition={{ type: 'spring', stiffness: 120, damping: 20 }}
-              />
-            </div>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-display text-sm font-bold text-ink">Setup progress</p>
+          <span
+            className={cn(
+              'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide',
+              portalReady ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning',
+            )}
+          >
+            {configuredCount} / {LOAN_TYPE_UPI_ORDER.length}
+          </span>
+        </div>
+        <p className="mt-1 text-[12px] text-muted">
+          {portalReady
+            ? allTypesReady
+              ? 'All loan types are ready — portal, recovery, and statements use these details.'
+              : `${configuredCount} loan ${configuredCount === 1 ? 'type' : 'types'} ready. Add more products anytime; borrowers only see details for their loan type.`
+            : 'Configure at least one loan type (UPI ID, payee name, bank name, account number, and IFSC) to enable payments.'}
+        </p>
+        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/[.08]">
+          <motion.div
+            className={cn(
+              'h-full rounded-full',
+              portalReady ? 'bg-success' : 'bg-gradient-to-r from-primary to-violet-500',
+            )}
+            initial={false}
+            animate={{ width: `${progressPct}%` }}
+            transition={{ type: 'spring', stiffness: 120, damping: 20 }}
+          />
         </div>
       </div>
 
@@ -152,102 +148,147 @@ export function LoanTypeUpiSettingsCard({ embedded }: Props) {
         <p className="flex items-start gap-2 rounded-xl border border-primary/20 bg-primary/[.05] px-3.5 py-2.5 text-[12px] leading-relaxed text-ink dark:border-primary/25">
           <Info size={15} className="mt-0.5 shrink-0 text-primary" aria-hidden />
           <span>
-            These UPI IDs were saved earlier in this browser only. Check them and click
-            <span className="font-semibold"> Save UPI settings</span> so borrowers and agents see them on every device.
+            Older browser-only UPI IDs were found. Review every field and click
+            <span className="font-semibold"> Save payment details</span> so all devices and the borrower portal stay in sync.
           </span>
         </p>
       )}
 
-      <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-surface shadow-soft dark:border-white/[.08]">
-        <div
-          className="hidden border-b border-slate-200/80 bg-slate-50/60 text-[10px] font-bold uppercase tracking-wider text-muted dark:border-white/[.06] dark:bg-white/[.02] md:grid md:grid-cols-[minmax(7.5rem,1fr)_minmax(0,1.35fr)_minmax(0,1fr)_2.25rem] md:gap-0 md:px-4 md:py-2.5"
-          aria-hidden
-        >
-          <span>Loan type</span>
-          <span className="md:pl-2">UPI ID</span>
-          <span className="md:pl-2">Payee name</span>
-          <span className="text-center"> </span>
-        </div>
+      <div className="space-y-2">
+        {LOAN_TYPE_UPI_ORDER.map((type) => {
+          const row = draft[type];
+          const err = fieldErrors?.[type];
+          const complete = isLoanTypeUpiRowComplete(row);
+          const expanded = openType === type;
 
-        <ul className="divide-y divide-slate-200/80 dark:divide-white/[.06]">
-          {LOAN_TYPE_UPI_ORDER.map((type) => {
-            const row = draft[type];
-            const err = fieldErrors?.[type];
-            const complete = rowIsComplete(draft, type);
-            const touched = Boolean(row.payeeVpa.trim() || row.payeeName.trim());
-
-            return (
-              <li
-                key={type}
-                className={cn(
-                  'transition-colors',
-                  complete && 'bg-success/[.03] dark:bg-success/[.04]',
-                  !complete && touched && 'bg-warning/[.02]',
-                )}
+          return (
+            <motion.div
+              key={type}
+              layout
+              className={cn(
+                'overflow-hidden rounded-2xl border shadow-soft transition-colors',
+                complete
+                  ? 'border-success/25 bg-success/[.02] dark:border-success/20'
+                  : 'border-slate-200/80 bg-surface dark:border-white/[.08]',
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => setOpenType(expanded ? null : type)}
+                className="flex w-full items-center gap-3 px-4 py-3.5 text-left sm:px-5"
+                aria-expanded={expanded}
               >
-                <div className="p-3 sm:p-4 md:grid md:grid-cols-[minmax(7.5rem,1fr)_minmax(0,1.35fr)_minmax(0,1fr)_2.25rem] md:items-start md:gap-3 md:px-4 md:py-3.5">
-                  <div className="mb-3 flex items-center justify-between gap-2 md:mb-0 md:pt-2">
-                    <div className="min-w-0">
-                      <p className="font-display text-[13px] font-bold leading-snug text-ink">{loanTypeUpiLabel(type)}</p>
-                    </div>
-                    <span
-                      className={cn(
-                        'grid h-7 w-7 shrink-0 place-items-center rounded-full md:hidden',
-                        complete ? 'bg-success/15 text-success' : 'bg-slate-100 text-muted dark:bg-white/[.06]',
-                      )}
-                      aria-hidden
-                    >
-                      {complete ? <Check size={14} strokeWidth={2.5} /> : <CircleDashed size={14} />}
-                    </span>
-                  </div>
+                <span
+                  className={cn(
+                    'grid h-9 w-9 shrink-0 place-items-center rounded-xl',
+                    complete ? 'bg-success/15 text-success' : 'bg-slate-100 text-muted dark:bg-white/[.06]',
+                  )}
+                >
+                  {complete ? <Check size={17} strokeWidth={2.5} /> : <CircleDashed size={17} />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="font-display text-[14px] font-bold text-ink">{loanTypeUpiLabel(type)}</span>
+                  <span className="mt-0.5 block text-[11px] text-muted">
+                    {complete
+                      ? 'UPI & bank ready'
+                      : err
+                        ? 'Incomplete — expand to fix'
+                        : 'Tap to add payment details'}
+                  </span>
+                </span>
+                <ChevronDown
+                  size={18}
+                  className={cn('shrink-0 text-muted transition-transform', expanded && 'rotate-180')}
+                  aria-hidden
+                />
+              </button>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:contents">
-                    <div className="min-w-0 md:pt-0">
-                      <Input
-                        label="UPI ID"
-                        labelClassName="md:hidden"
-                        placeholder="name@ybl"
-                        value={row.payeeVpa}
-                        onChange={(e) => setRow(type, 'payeeVpa', e.target.value)}
-                        error={err?.payeeVpa}
-                        autoComplete="off"
-                        spellCheck={false}
-                        aria-label={`${loanTypeUpiLabel(type)} UPI ID`}
-                        className="font-mono text-[13px]"
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <Input
-                        label="Payee name"
-                        labelClassName="md:hidden"
-                        placeholder="Shown in UPI apps"
-                        value={row.payeeName}
-                        onChange={(e) => setRow(type, 'payeeName', e.target.value)}
-                        error={err?.payeeName}
-                        autoComplete="off"
-                        aria-label={`${loanTypeUpiLabel(type)} payee name`}
-                      />
-                    </div>
-                  </div>
-
-                  <div
-                    className={cn(
-                      'mt-0 hidden place-self-center md:grid md:h-8 md:w-8 md:place-items-center md:rounded-full',
-                      complete ? 'text-success' : 'text-muted/50',
-                    )}
-                    title={complete ? 'Complete' : 'Incomplete'}
-                    aria-hidden
+              <AnimatePresence initial={false}>
+                {expanded && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.22 }}
+                    className="overflow-hidden"
                   >
-                    {complete ? <Check size={16} strokeWidth={2.5} /> : <CircleDashed size={16} />}
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                    <div className="grid gap-4 border-t border-slate-200/80 px-4 pb-4 pt-3 dark:border-white/[.06] sm:grid-cols-2 sm:gap-5 sm:px-5 sm:pb-5 sm:pt-4">
+                      <motion.div
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="rounded-2xl border border-violet-200/60 bg-gradient-to-br from-violet-500/[.06] to-surface p-4 dark:border-violet-500/20 dark:from-violet-500/[.08]"
+                      >
+                        <div className="mb-3 flex items-center gap-2">
+                          <Smartphone size={16} className="text-[#5f259f] dark:text-violet-300" aria-hidden />
+                          <span className="font-display text-[13px] font-bold text-ink">UPI</span>
+                        </div>
+                        <div className="space-y-3">
+                          <Input
+                            label="UPI ID"
+                            placeholder="business@ybl"
+                            value={row.payeeVpa}
+                            onChange={(e) => setRow(type, 'payeeVpa', e.target.value)}
+                            error={err?.payeeVpa}
+                            autoComplete="off"
+                            spellCheck={false}
+                            className="font-mono text-[13px]"
+                          />
+                          <Input
+                            label="Payee name"
+                            placeholder="Shown in UPI apps & on statements"
+                            value={row.payeeName}
+                            onChange={(e) => setRow(type, 'payeeName', e.target.value)}
+                            error={err?.payeeName}
+                            autoComplete="off"
+                          />
+                        </div>
+                      </motion.div>
+
+                      <div className="rounded-2xl border border-slate-200/80 bg-slate-50/40 p-4 dark:border-white/[.08] dark:bg-white/[.02]">
+                        <motion.div className="mb-3 flex items-center gap-2">
+                          <Landmark size={16} className="text-primary" aria-hidden />
+                          <span className="font-display text-[13px] font-bold text-ink">Bank transfer</span>
+                        </motion.div>
+                        <motion.div className="space-y-3">
+                          <Input
+                            label="Bank name"
+                            placeholder="e.g. HDFC Bank"
+                            value={row.bankName}
+                            onChange={(e) => setRow(type, 'bankName', e.target.value)}
+                            error={err?.bankName}
+                            autoComplete="off"
+                          />
+                          <Input
+                            label="Account number"
+                            placeholder="9–18 digits"
+                            inputMode="numeric"
+                            value={row.accountNo}
+                            onChange={(e) => setRow(type, 'accountNo', e.target.value.replace(/\D/g, ''))}
+                            error={err?.accountNo}
+                            autoComplete="off"
+                            className="font-mono text-[13px]"
+                          />
+                          <Input
+                            label="IFSC code"
+                            placeholder="HDFC0001234"
+                            value={row.ifsc}
+                            onChange={(e) => setRow(type, 'ifsc', e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11))}
+                            error={err?.ifsc}
+                            autoComplete="off"
+                            className="font-mono text-[13px]"
+                          />
+                        </motion.div>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          );
+        })}
       </div>
 
-      <div
+      <motion.div
         className={cn(
           'flex flex-col-reverse gap-2 rounded-2xl border border-transparent p-1 sm:flex-row sm:justify-end',
           dirty && 'border-slate-200/80 bg-slate-50/50 dark:border-white/[.08] dark:bg-white/[.02] sm:px-3 sm:py-2',
@@ -263,9 +304,9 @@ export function LoanTypeUpiSettingsCard({ embedded }: Props) {
           Reset changes
         </Button>
         <Button type="button" className="w-full sm:w-auto" loading={saving} disabled={!dirty} onClick={() => void save()}>
-          Save UPI settings
+          Save payment details
         </Button>
-      </div>
+      </motion.div>
     </div>
   );
 }

@@ -14,6 +14,9 @@ export const LOAN_TYPE_UPI_ORDER: LoanType[] = [
 export interface LoanTypeUpiRow {
   payeeVpa: string;
   payeeName: string;
+  bankName: string;
+  accountNo: string;
+  ifsc: string;
 }
 
 export type LoanTypeUpiMap = Record<LoanType, LoanTypeUpiRow>;
@@ -21,10 +24,18 @@ export type LoanTypeUpiMap = Record<LoanType, LoanTypeUpiRow>;
 /** NPCI-style VPA: user@psp (letters, digits, dot, hyphen, underscore). */
 export const UPI_VPA_PATTERN = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,}$/;
 
+export const IFSC_PATTERN = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
+export const ACCOUNT_NO_PATTERN = /^[0-9]{9,18}$/;
+
+export function emptyLoanTypeUpiRow(): LoanTypeUpiRow {
+  return { payeeVpa: '', payeeName: '', bankName: '', accountNo: '', ifsc: '' };
+}
+
 export function emptyLoanTypeUpiMap(): LoanTypeUpiMap {
   const map = {} as LoanTypeUpiMap;
   for (const t of LOAN_TYPE_UPI_ORDER) {
-    map[t] = { payeeVpa: '', payeeName: '' };
+    map[t] = emptyLoanTypeUpiRow();
   }
   return map;
 }
@@ -34,7 +45,13 @@ export function mergeLoanTypeUpiMap(partial: Partial<LoanTypeUpiMap>): LoanTypeU
   for (const t of LOAN_TYPE_UPI_ORDER) {
     const row = partial[t];
     if (row) {
-      base[t] = { payeeVpa: row.payeeVpa ?? '', payeeName: row.payeeName ?? '' };
+      base[t] = {
+        payeeVpa: row.payeeVpa ?? '',
+        payeeName: row.payeeName ?? '',
+        bankName: row.bankName ?? '',
+        accountNo: row.accountNo ?? '',
+        ifsc: row.ifsc ?? '',
+      };
     }
   }
   return base;
@@ -56,39 +73,139 @@ export function validatePayeeName(name: string): string | null {
   return null;
 }
 
-export type LoanTypeUpiFieldErrors = Partial<Record<LoanType, { payeeVpa?: string; payeeName?: string }>>;
+export function validateBankName(name: string): string | null {
+  const n = name.trim();
+  if (!n) return 'Bank name is required';
+  if (n.length < 2) return 'Bank name is too short';
+  if (n.length > 80) return 'Bank name is too long';
+  return null;
+}
 
+export function validateAccountNo(accountNo: string): string | null {
+  const a = accountNo.replace(/\s/g, '');
+  if (!a) return 'Account number is required';
+  if (!ACCOUNT_NO_PATTERN.test(a)) return 'Enter 9–18 digit account number';
+  return null;
+}
+
+export function validateIfsc(ifsc: string): string | null {
+  const code = ifsc.trim().toUpperCase();
+  if (!code) return 'IFSC is required';
+  if (!IFSC_PATTERN.test(code)) return 'Enter a valid 11-character IFSC (e.g. HDFC0001234)';
+  return null;
+}
+
+export type LoanTypeUpiField =
+  | 'payeeVpa'
+  | 'payeeName'
+  | 'bankName'
+  | 'accountNo'
+  | 'ifsc';
+
+export type LoanTypeUpiFieldErrors = Partial<
+  Record<LoanType, Partial<Record<LoanTypeUpiField, string>>>
+>;
+
+function validateRow(row: LoanTypeUpiRow | undefined) {
+  return {
+    payeeVpa: validateUpiVpa(row?.payeeVpa ?? ''),
+    payeeName: validatePayeeName(row?.payeeName ?? ''),
+    bankName: validateBankName(row?.bankName ?? ''),
+    accountNo: validateAccountNo(row?.accountNo ?? ''),
+    ifsc: validateIfsc(row?.ifsc ?? ''),
+  };
+}
+
+export function isLoanTypeUpiRowEmpty(row: LoanTypeUpiRow | undefined): boolean {
+  const r = row ?? emptyLoanTypeUpiRow();
+  return (
+    !r.payeeVpa.trim()
+    && !r.payeeName.trim()
+    && !r.bankName.trim()
+    && !r.accountNo.trim()
+    && !r.ifsc.trim()
+  );
+}
+
+/** Validates only loan types with at least one field filled; empty rows are skipped. */
 export function validateLoanTypeUpiMap(map: LoanTypeUpiMap): LoanTypeUpiFieldErrors | null {
   const errors: LoanTypeUpiFieldErrors = {};
   let any = false;
   for (const t of LOAN_TYPE_UPI_ORDER) {
     const row = map[t];
-    const vpaErr = validateUpiVpa(row?.payeeVpa ?? '');
-    const nameErr = validatePayeeName(row?.payeeName ?? '');
-    if (vpaErr || nameErr) {
-      errors[t] = {};
-      if (vpaErr) errors[t]!.payeeVpa = vpaErr;
-      if (nameErr) errors[t]!.payeeName = nameErr;
+    if (isLoanTypeUpiRowEmpty(row)) continue;
+    const rowErr = validateRow(row);
+    const fields: Partial<Record<LoanTypeUpiField, string>> = {};
+    (Object.keys(rowErr) as LoanTypeUpiField[]).forEach((k) => {
+      const msg = rowErr[k];
+      if (msg) fields[k] = msg;
+    });
+    if (Object.keys(fields).length) {
+      errors[t] = fields;
       any = true;
     }
   }
   return any ? errors : null;
 }
 
-export function isLoanTypeUpiComplete(map: LoanTypeUpiMap): boolean {
-  return validateLoanTypeUpiMap(map) === null;
+export function isLoanTypeUpiRowComplete(row: LoanTypeUpiRow): boolean {
+  if (isLoanTypeUpiRowEmpty(row)) return false;
+  const e = validateRow(row);
+  return !e.payeeVpa && !e.payeeName && !e.bankName && !e.accountNo && !e.ifsc;
 }
 
-export function upiForLoanType(map: LoanTypeUpiMap, type: LoanType): LoanTypeUpiRow | null {
-  if (!isLoanTypeUpiComplete(map)) return null;
+export function configuredLoanTypeUpiCount(map: LoanTypeUpiMap): number {
+  return LOAN_TYPE_UPI_ORDER.filter((t) => isLoanTypeUpiRowComplete(map[t])).length;
+}
+
+/** At least one loan type has full UPI + bank details (portal / settings “ready”). */
+export function hasAnyLoanTypeUpiConfigured(map: LoanTypeUpiMap): boolean {
+  return configuredLoanTypeUpiCount(map) > 0;
+}
+
+/** Every loan type is fully configured (optional coverage). */
+export function isEveryLoanTypeUpiConfigured(map: LoanTypeUpiMap): boolean {
+  return LOAN_TYPE_UPI_ORDER.every((t) => isLoanTypeUpiRowComplete(map[t]));
+}
+
+/** @deprecated Use {@link hasAnyLoanTypeUpiConfigured} or {@link isEveryLoanTypeUpiConfigured}. */
+export function isLoanTypeUpiComplete(map: LoanTypeUpiMap): boolean {
+  return isEveryLoanTypeUpiConfigured(map);
+}
+
+/** Normalized pay details for a loan product (portal, recovery, statement). */
+export function payDetailsForLoanType(map: LoanTypeUpiMap, type: LoanType): LoanTypeUpiRow | null {
   const row = map[type];
-  if (!row) return null;
+  if (!row || !isLoanTypeUpiRowComplete(row)) return null;
   return {
     payeeVpa: row.payeeVpa.trim().toLowerCase(),
     payeeName: row.payeeName.trim(),
+    bankName: row.bankName.trim(),
+    accountNo: row.accountNo.replace(/\s/g, ''),
+    ifsc: row.ifsc.trim().toUpperCase(),
   };
+}
+
+/** @deprecated Use {@link payDetailsForLoanType} — kept for existing imports. */
+export function upiForLoanType(map: LoanTypeUpiMap, type: LoanType): LoanTypeUpiRow | null {
+  return payDetailsForLoanType(map, type);
 }
 
 export function loanTypeUpiLabel(type: LoanType): string {
   return LOAN_LABELS[type];
+}
+
+export function normalizeLoanTypeUpiMap(map: LoanTypeUpiMap): LoanTypeUpiMap {
+  const normalized = emptyLoanTypeUpiMap();
+  for (const t of LOAN_TYPE_UPI_ORDER) {
+    const row = map[t];
+    normalized[t] = {
+      payeeVpa: row.payeeVpa.trim().toLowerCase(),
+      payeeName: row.payeeName.trim(),
+      bankName: row.bankName.trim(),
+      accountNo: row.accountNo.replace(/\s/g, ''),
+      ifsc: row.ifsc.trim().toUpperCase(),
+    };
+  }
+  return normalized;
 }
