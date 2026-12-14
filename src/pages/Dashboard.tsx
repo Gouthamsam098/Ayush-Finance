@@ -488,18 +488,18 @@ export default function Dashboard() {
   const interestCollected = collectionsInPeriod
     .reduce((s, c) => s + (profitByCollectionId.get(c.id) ?? 0), 0);
 
-  /** Actual Collection — cash received MINUS the interest portion, i.e. the
-   *  principal actually recovered. Interest is shown in its own card, so adding
-   *  it here would count the same rupee twice on one screen. */
-  const activeLoanIds = new Set(active.map((l) => l.id));
-  const collectionsInPeriodActive = collectionsInPeriod.filter((c) => activeLoanIds.has(c.loanId));
-  const periodCollActive = collectionsInPeriodActive.reduce((s, c) => s + c.amount, 0);
-  const interestCollectedActive = collectionsInPeriodActive
+  /** Principal Recovered — every rupee received in the period MINUS its
+   *  interest part (the SAME per-collection split as Interest Earned), so
+   *  Principal Recovered + Interest Earned = money received, exactly.
+   *  Settled loans are INCLUDED: a loan paid off this month still returned its
+   *  principal this month. (Excluding them under-reported the card and made a
+   *  past month's figure drop the day a loan closed.) Only payments whose loan
+   *  is known are counted, so the popup's per-loan list always adds up. */
+  const collectionsInPeriodKnown = collectionsInPeriod.filter((c) => loanById.has(c.loanId));
+  const periodReceived = collectionsInPeriodKnown.reduce((s, c) => s + c.amount, 0);
+  const interestOnKnown = collectionsInPeriodKnown
     .reduce((s, c) => s + (profitByCollectionId.get(c.id) ?? 0), 0);
-  // BOTH terms filtered to open loans — filtering only the total would leave a
-  // closed loan's interest being subtracted from an active-only sum and floor
-  // the card at 0.
-  const actualCollection = Math.max(0, periodCollActive - interestCollectedActive);
+  const principalRecovered = Math.max(0, periodReceived - interestOnKnown);
 
   const profitInMonth = (key: string) =>
     d.collections.reduce((s, c) => (c.date.slice(0, 7) === key ? s + (profitByCollectionId.get(c.id) ?? 0) : s), 0);
@@ -585,11 +585,11 @@ export default function Dashboard() {
   const periodKpis = [
     // PRINCIPAL RECOVERED — cash in, MINUS its interest portion. Interest has
     // its own card, so counting it here too would show the same rupee twice.
-    { icon: IndianRupee, tint: 'bg-emerald-50 dark:bg-emerald-500/15', iconColor: 'text-emerald-600 dark:text-emerald-400', label: 'Principal Recovered', value: inr(actualCollection),
-      hint: closedCount > 0
-        ? `${periodLabel} · ${inr(periodCollActive)} received on open loans · ${closedCount} settled excluded`
-        : `${periodLabel} · ${inr(periodColl)} received in total`, trend: null,
-      onClick: () => setKpiDetail('recovered'), actionLabel: `Principal recovered ${inr(actualCollection)} — see the breakdown` },
+    { icon: IndianRupee, tint: 'bg-emerald-50 dark:bg-emerald-500/15', iconColor: 'text-emerald-600 dark:text-emerald-400', label: 'Principal Recovered', value: inr(principalRecovered),
+      hint: `${inr(periodReceived)} received − ${inr(interestOnKnown)} interest`,
+      hintTitle: `${periodLabel}: ${inr(periodReceived)} received on all loans (open and settled) − ${inr(interestOnKnown)} interest (the Interest Earned card) = ${inr(principalRecovered)} principal back`,
+      trend: null,
+      onClick: () => setKpiDetail('recovered'), actionLabel: `Principal recovered ${inr(principalRecovered)} — see the breakdown` },
     // INTEREST EARNED — the earnings half of the same cash, on the SAME
     // recognition rules as Profit, so the two can never disagree.
     { icon: Percent, tint: 'bg-amber-50 dark:bg-amber-500/15', iconColor: 'text-amber-600 dark:text-amber-400', label: 'Interest Earned', value: inr(interestCollected),
@@ -987,36 +987,45 @@ export default function Dashboard() {
       }
 
       case 'recovered': {
-        const groups = receiptsByLoan(collectionsInPeriodActive)
-          .map((g) => ({ ...g, principal: g.received - g.interest }))
-          .sort((a, b) => b.principal - a.principal);
-        const settledReceived = periodColl - periodCollActive;
+        const all = receiptsByLoan(collectionsInPeriodKnown)
+          .map((g) => ({ ...g, principal: g.received - g.interest }));
+        // Only loans that actually returned principal are listed; loans that
+        // paid interest alone are on the Interest Earned popup instead.
+        const groups = all.filter((g) => g.principal > 0).sort((a, b) => b.principal - a.principal);
+        const interestOnly = all.length - groups.length;
+        const interestOnlyReceived = periodReceived - sumOf(groups, (g) => g.received);
+        const hasDaily = groups.some((g) => g.loan.type === 'DAILY_COLLECTION');
         return {
           title: 'Principal Recovered',
-          subtitle: 'Cash returned on open loans, with the interest taken out',
+          subtitle: 'Loan money that came back to you, with the interest taken out',
           icon: IndianRupee, accent: 'emerald',
-          headline: { label: 'Principal recovered', value: actualCollection, caption: `${periodLabel} · open loans`, aside: plural(collectionsInPeriodActive.length, 'payment') },
-          lines: collectionsInPeriodActive.length ? [
-            { op: 'add', label: 'Received on open loans', note: `${plural(collectionsInPeriodActive.length, 'payment')} in this period`, value: periodCollActive },
-            { op: 'sub', label: 'Interest part of those payments', note: 'Counted on the Interest Earned card instead', value: interestCollectedActive },
+          headline: { label: 'Principal recovered', value: principalRecovered, caption: periodLabel, aside: plural(groups.length, 'loan') },
+          lines: collectionsInPeriodKnown.length ? [
+            { op: 'add', label: 'Money received', note: `${plural(collectionsInPeriodKnown.length, 'payment')} · open and settled loans`, value: periodReceived },
+            { op: 'sub', label: 'Interest in those payments', note: 'Shown on the Interest Earned card', value: interestOnKnown },
           ] : undefined,
-          linesTotal: { label: 'Principal Recovered', value: actualCollection },
-          segments: { title: 'By loan type', items: byLoanType(groups.map((g) => ({ loan: g.loan, value: g.principal }))), total: actualCollection },
+          linesTotal: { label: 'Principal Recovered', value: principalRecovered },
+          segments: { title: 'By loan type', items: byLoanType(groups.map((g) => ({ loan: g.loan, value: g.principal }))), total: principalRecovered },
           lists: [{
             title: 'By loan', rowHeader: 'Loan',
             columns: [{ label: 'Received' }, { label: 'Interest' }, { label: 'Principal' }],
             rows: groups.map((g): BreakdownRow => ({
               ...loanRow(g.loan, `${plural(g.count, 'payment')}, last ${fmtDate(g.last)}`),
+              badge: g.loan.status === 'CLOSED' ? { label: 'Settled', tone: 'neutral' } : undefined,
               cells: [g.received, g.interest, g.principal],
             })),
-            total: actualCollection,
+            total: principalRecovered,
             totalLabel: `Total · ${plural(groups.length, 'loan')}`,
-            emptyText: `No payments were received on open loans ${periodPhrase}.`,
+            emptyText: `No principal came back ${periodPhrase}.`,
             searchPlaceholder: 'Loan no., customer or type',
           }],
-          note: settledReceived > 0
-            ? `Not included: ${inr(settledReceived)} received on settled loans in this period — this card counts open loans only.`
-            : undefined,
+          note: (interestOnly > 0 || hasDaily) ? (
+            <>
+              {hasDaily && 'Daily Collection: principal is the cash you actually handed over (loan amount minus the interest kept upfront). The kept interest counts as Interest Earned once that cash is back.'}
+              {hasDaily && interestOnly > 0 && ' '}
+              {interestOnly > 0 && `${plural(interestOnly, 'other loan')} paid only interest (${inr(interestOnlyReceived)}) in this period, so ${interestOnly === 1 ? 'it is' : 'they are'} not listed — see Interest Earned.`}
+            </>
+          ) : undefined,
           link: linkTo('Reports', 'Open Reports', '/reports?tab=collections'),
         };
       }
@@ -1028,7 +1037,15 @@ export default function Dashboard() {
         const upSum = sumOf(earners.filter((g) => !behavesInterestOnly(g.loan)), (g) => g.interest);
         const lines: BreakdownLine[] = [];
         if (ioSum > 0) lines.push({ op: 'add', label: 'Interest-only loans', note: 'Every interest payment counts in full', value: ioSum });
-        if (upSum > 0) lines.push({ op: 'add', label: 'Daily Collection & EMI loans', note: 'Counts only once the cash given out has been fully recovered', value: upSum });
+        if (upSum > 0) {
+          // Name only the loan types actually in this line: EMI appears only
+          // when an EMI-mode Vehicle/Property loan earned interest here.
+          const upLoans = earners.filter((g) => !behavesInterestOnly(g.loan)).map((g) => g.loan);
+          const hasDc = upLoans.some((l) => l.type === 'DAILY_COLLECTION');
+          const hasEmi = upLoans.some(behavesEmi);
+          const label = hasDc && hasEmi ? 'Daily Collection & EMI loans' : hasEmi ? 'EMI loans' : 'Daily Collection loans';
+          lines.push({ op: 'add', label, note: 'Counts only once the cash given out has been fully recovered', value: upSum });
+        }
         const principalOnly = all.length - earners.length;
         return {
           title: 'Interest Earned',
@@ -1038,7 +1055,24 @@ export default function Dashboard() {
           lines: lines.length ? lines : undefined,
           linesTotal: { label: 'Interest Earned', value: interestCollected },
           segments: { title: 'By loan type', items: byLoanType(earners.map((g) => ({ loan: g.loan, value: g.interest }))), total: interestCollected },
-          lists: [interestList(earners)],
+          // Interest Earned only (Profit keeps interestList). Interest overdue
+          // uses the SAME rule as the Interest Overdue card: open interest-only
+          // loans; "—" where it does not apply (Daily Collection / EMI, settled).
+          lists: [{
+            ...interestList(earners),
+            columns: [{ label: 'Principal' }, { label: 'Outstanding' }, { label: 'Interest overdue' }, { label: 'Interest earned' }],
+            columnWidth: '7.5rem',
+            rows: earners.map((g): BreakdownRow => ({
+              ...loanRow(g.loan, plural(g.count, 'payment')),
+              badge: g.loan.status === 'CLOSED' ? { label: 'Settled', tone: 'neutral' } : undefined,
+              cells: [
+                g.loan.principal,
+                d.outstandingFor(g.loan),
+                g.loan.status === 'ACTIVE' && behavesInterestOnly(g.loan) ? Math.max(0, dueFor(g.loan)) : null,
+                g.interest,
+              ],
+            })),
+          }],
           note: periodColl > 0 ? (
             <>
               Of {inr(periodColl)} received in this period, {inr(interestCollected)} is interest; the rest is principal coming back.

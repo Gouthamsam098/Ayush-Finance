@@ -115,6 +115,9 @@ export interface BreakdownList {
   /** Colour of the total column when it differs from the popup's accent
    *  (e.g. expenses inside the Profit popup read rose, not emerald). */
   valueTone?: string;
+  /** Optional fixed width for every value column (e.g. '7.5rem') so headings,
+   *  rows and the total line up exactly. Omitted = size to content (default). */
+  columnWidth?: string;
 }
 
 interface Props {
@@ -337,7 +340,7 @@ function ListSection({ list, open, valueTone }: { list: BreakdownList; open: boo
     const vals = list.rows.map((r) => r.cells[i]).filter((v): v is number => v != null);
     return vals.length ? vals.reduce((s, v) => s + v, 0) : null;
   });
-  const tpl = { gridTemplateColumns: `minmax(0,1fr) repeat(${list.columns.length}, minmax(5.5rem, auto))` };
+  const tpl = { gridTemplateColumns: `minmax(0,1fr) repeat(${list.columns.length}, ${list.columnWidth ?? 'minmax(5.5rem, auto)'})` };
   const searchable = list.rows.length > 8;
 
   return (
