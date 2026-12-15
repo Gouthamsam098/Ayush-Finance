@@ -14,9 +14,11 @@ import {
   ChartCard, KpiCard, LoanPerformanceChart, CashFlowChart, EfficiencyGauge, RangeToggle, C,
   type LoanPerfPoint, type CashFlowPoint, type KpiTrend, type Range,
 } from '@/components/dashboard/Charts';
+import { LiveClock } from '@/components/LiveClock';
 import {
-  PeriodFilter, type PeriodMode, type PeriodRangeKey, RANGE_PRESETS, periodDisplayLabel, isPeriodDefault,
+  type PeriodMode, type PeriodRangeKey, RANGE_PRESETS, periodDisplayLabel, isPeriodDefault,
 } from '@/components/dashboard/PeriodFilter';
+import { PeriodKpiFilterBar, type PeriodLoanFilter } from '@/components/dashboard/PeriodKpiFilterBar';
 import { cashDisbursedFor, computeFunds, interestRealised } from '@/lib/funds';
 import { useInvestorCapitalVersion } from '@/lib/investments';
 import { buildSchedule } from '@/lib/loanSchedule';
@@ -179,6 +181,7 @@ export default function Dashboard() {
   const [periodMode, setPeriodMode] = useState<PeriodMode>('range');
   const [periodDate, setPeriodDate] = useState(todayISO);
   const [periodRange, setPeriodRange] = useState<PeriodRangeKey>('1y');
+  const [periodLoanType, setPeriodLoanType] = useState<PeriodLoanFilter>('ALL');
 
   const active = d.loans.filter((l) => l.status === 'ACTIVE');
   const today = todayISO();
@@ -256,13 +259,6 @@ export default function Dashboard() {
   );
   const investorCapital = funds.capital;
 
-  // Selected period (day or month) — drives Collections / Profit / Expenses KPIs.
-  const periodColl = periodMode === 'day'
-    ? d.collections.filter((c) => c.date === periodDate).reduce((s, c) => s + c.amount, 0)
-    : periodMode === 'range'
-      ? d.collections.filter((c) => inRange(c.date)).reduce((s, c) => s + c.amount, 0)
-      : collInMonth(periodKey);
-
   // The period's expenses — ONE filter, shared by the Expenses card and the
   // Expenses / Profit popups, so their lists always add up to the card.
   const periodExpenses = d.expenses.filter((e) => (
@@ -330,6 +326,18 @@ export default function Dashboard() {
     }
     return map;
   }, [d.collections, loanById]);
+
+  const collectionsForPeriod = useMemo(() => {
+    const raw = periodMode === 'day'
+      ? d.collections.filter((c) => c.date === periodDate)
+      : periodMode === 'range'
+        ? d.collections.filter((c) => inRange(c.date))
+        : d.collections.filter((c) => c.date.slice(0, 7) === periodKey);
+    if (periodLoanType === 'ALL') return raw;
+    return raw.filter((c) => loanById.get(c.loanId)?.type === periodLoanType);
+  }, [d.collections, loanById, periodDate, periodKey, periodLoanType, periodMode, rangeFrom]);
+
+  const periodColl = collectionsForPeriod.reduce((s, c) => s + c.amount, 0);
 
   // ── Cards the lender actually reads the book by ────────────────────────────
   // The old strip mixed capital, cash position and period takings, so nothing
@@ -480,11 +488,7 @@ export default function Dashboard() {
    *  recognition rules as the Profit KPI (interestRealised → per-collection),
    *  so the two can never drift. Bucketed by receipt date, like every other
    *  period figure. */
-  const collectionsInPeriod = periodMode === 'day'
-    ? d.collections.filter((c) => c.date === periodDate)
-    : periodMode === 'range'
-      ? d.collections.filter((c) => inRange(c.date))
-      : d.collections.filter((c) => c.date.slice(0, 7) === periodKey);
+  const collectionsInPeriod = collectionsForPeriod;
   const interestCollected = collectionsInPeriod
     .reduce((s, c) => s + (profitByCollectionId.get(c.id) ?? 0), 0);
 
@@ -503,14 +507,8 @@ export default function Dashboard() {
 
   const profitInMonth = (key: string) =>
     d.collections.reduce((s, c) => (c.date.slice(0, 7) === key ? s + (profitByCollectionId.get(c.id) ?? 0) : s), 0);
-  // Range profit = sum of each in-range receipt's realised profit — the SAME
-  // per-collection recognition profitInMonth uses (interest-only: full payment;
-  // upfront/EMI: profit-last band), just bucketed by a wider window.
-  const periodProfit = periodMode === 'day'
-    ? d.collections.reduce((s, c) => (c.date === periodDate ? s + (profitByCollectionId.get(c.id) ?? 0) : s), 0)
-    : periodMode === 'range'
-      ? d.collections.reduce((s, c) => (inRange(c.date) ? s + (profitByCollectionId.get(c.id) ?? 0) : s), 0)
-      : profitInMonth(periodKey);
+  const periodProfit = collectionsInPeriod
+    .reduce((s, c) => s + (profitByCollectionId.get(c.id) ?? 0), 0);
   const monthInterest = profitInMonth(thisMonth);   // "Profit" this month (name kept for downstream use)
   const lastInterest = profitInMonth(lastMonthKey);
   // NET profit for the selected period: interest earned LESS expenses paid in
@@ -518,6 +516,8 @@ export default function Dashboard() {
   // not clamped — a loss-making month must read as a loss.
   const netPeriodProfit = periodProfit - periodExp;
   const periodLabel = periodDisplayLabel(periodMode, periodDate, periodRange);
+  const periodLoanLabel = periodLoanType === 'ALL' ? '' : LOAN_LABELS[periodLoanType];
+  const periodScopeLabel = periodLoanLabel ? `${periodLabel} · ${periodLoanLabel}` : periodLabel;
   const periodIsDefault = isPeriodDefault(periodMode, periodDate, today);
 
   // ── Section 1 KPIs ──
@@ -587,21 +587,25 @@ export default function Dashboard() {
     // its own card, so counting it here too would show the same rupee twice.
     { icon: IndianRupee, tint: 'bg-emerald-50 dark:bg-emerald-500/15', iconColor: 'text-emerald-600 dark:text-emerald-400', label: 'Principal Recovered', value: inr(actualCollection),
       hint: closedCount > 0
-        ? `${periodLabel} · ${inr(periodCollActive)} received on open loans · ${closedCount} settled excluded`
-        : `${periodLabel} · ${inr(periodColl)} received in total`, trend: null,
+        ? `${periodScopeLabel} · ${inr(periodCollActive)} received on open loans · ${closedCount} settled excluded`
+        : `${periodScopeLabel} · ${inr(periodColl)} received in total`, trend: null,
       onClick: () => setKpiDetail('recovered'), actionLabel: `Principal recovered ${inr(actualCollection)} — see the breakdown` },
     // INTEREST EARNED — the earnings half of the same cash, on the SAME
     // recognition rules as Profit, so the two can never disagree.
     { icon: Percent, tint: 'bg-amber-50 dark:bg-amber-500/15', iconColor: 'text-amber-600 dark:text-amber-400', label: 'Interest Earned', value: inr(interestCollected),
-      hint: `${periodLabel} · before expenses`, trend: null,
+      hint: `${periodScopeLabel} · before expenses`, trend: null,
       onClick: () => setKpiDetail('interestEarned'), actionLabel: `Interest earned ${inr(interestCollected)} — see which loans earned it` },
-    { icon: Receipt, tint: 'bg-rose-50 dark:bg-rose-500/15', iconColor: 'text-rose-600 dark:text-rose-400', label: 'Expenses', value: inr(periodExp), hint: periodLabel, trend: periodIsDefault && periodMode === 'month' ? trendOf(monthExp, lastExp) : null,
+    { icon: Receipt, tint: 'bg-rose-50 dark:bg-rose-500/15', iconColor: 'text-rose-600 dark:text-rose-400', label: 'Expenses', value: inr(periodExp),
+      hint: periodLoanLabel ? `${periodLabel} · all products (not split by loan)` : periodLabel,
+      trend: periodIsDefault && periodMode === 'month' ? trendOf(monthExp, lastExp) : null,
       onClick: () => setKpiDetail('expenses'), actionLabel: `Expenses ${inr(periodExp)} — see the breakdown` },
     // NET profit — interest earned in the period LESS the expenses paid in it.
     // Can be negative in a month with heavy costs; shown as-is (never clamped),
     // because hiding a loss would misreport the business.
     { icon: TrendingUp, tint: 'bg-emerald-50 dark:bg-emerald-500/15', iconColor: 'text-emerald-600 dark:text-emerald-400', label: 'Profit', value: inr(netPeriodProfit),
-      hint: `${inr(interestCollected)} interest earned − ${inr(periodExp)} expenses`,
+      hint: periodLoanLabel
+        ? `${inr(interestCollected)} interest (${periodLoanLabel}) − ${inr(periodExp)} expenses (all products)`
+        : `${inr(interestCollected)} interest earned − ${inr(periodExp)} expenses`,
       trend: periodIsDefault ? trendOf(monthInterest - monthExp, lastInterest - lastExp) : null,
       // Opens the period's breakdown in place (which loans earned it, what it
       // was spent on). The Investments page's Business Profit is ALL-TIME, so
@@ -1158,44 +1162,33 @@ export default function Dashboard() {
               </p>
             </div>
           </div>
-          <div className="flex w-full min-w-0 max-w-full justify-start overflow-x-auto overscroll-x-contain sm:w-auto sm:justify-end">
-            <PeriodFilter
-              mode={periodMode}
-              dateISO={periodDate}
-              rangeKey={periodRange}
-              onModeChange={setPeriodMode}
-              onDateChange={setPeriodDate}
-              onRangeSelect={applyRangePreset}
-              onReset={resetPeriod}
-            />
+          <div className="flex w-full min-w-0 max-w-full justify-start sm:w-auto sm:justify-end">
+            <LiveClock />
           </div>
         </div>
 
-        {/* SECTION 1 — the KPI strip in two labelled rows. Row 1 is where the
-            money is today (the date filter does not apply); its heading line
-            shows how those cards add back to Investments. Row 2 is what
-            happened in the selected period. */}
+        {/* SECTION 1 — position KPIs (today); period KPIs below. */}
         <section aria-labelledby="kpi-position-title" className="space-y-2.5">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h2 id="kpi-position-title" className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted">Your money today</h2>
-            {investorCapital > 0 && (
-              <p className="text-[11.5px] tabular-nums text-muted">
-                {`${inr(investorCapital)} invested + ${inr(interestEarnedAllTime)} earned − ${inr(funds.expenses)} spent`}
-                {Math.abs(positionRemainder) >= 1 && (positionRemainder > 0
-                  ? ` − ${inr(positionRemainder)} short-paid on settled loans`
-                  : ` + ${inr(-positionRemainder)} received above loan totals`)}
-                {' = '}<span className="font-semibold text-ink">{inr(moneyNow)} now</span>
-                {`: ${inr(withBorrowers)} with borrowers`}
-                {funds.rawAvailable >= 0 ? ` + ${inr(funds.rawAvailable)} cash in hand` : ` − ${inr(-funds.rawAvailable)} overdrawn`}
-              </p>
-            )}
-          </div>
+          <h2 id="kpi-position-title" className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted">Your money today</h2>
           <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-5 xl:gap-3 [&>*]:min-w-0">
             {positionKpis.map((k) => <KpiCard key={k.label} {...k} />)}
           </div>
         </section>
-        <section aria-labelledby="kpi-period-title" className="space-y-2.5">
-          <h2 id="kpi-period-title" className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted">What happened · {periodLabel}</h2>
+        <section aria-labelledby="kpi-period-title" className="space-y-3">
+          <h2 id="kpi-period-title" className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted">
+            What happened
+          </h2>
+          <PeriodKpiFilterBar
+            periodMode={periodMode}
+            periodDate={periodDate}
+            periodRange={periodRange}
+            onModeChange={setPeriodMode}
+            onDateChange={setPeriodDate}
+            onRangeSelect={applyRangePreset}
+            onResetPeriod={resetPeriod}
+            loanType={periodLoanType}
+            onLoanTypeChange={setPeriodLoanType}
+          />
           <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4 xl:gap-3 [&>*]:min-w-0">
             {periodKpis.map((k) => <KpiCard key={k.label} {...k} />)}
           </div>
@@ -1223,16 +1216,12 @@ export default function Dashboard() {
           </ChartCard>
         </div>
 
-        {/* SECTION 3 — Operations (table 70% + gauge 30%) */}
-        {/* items-start: grid stretches children to equal height by default, so
-            this row forced the Overdue card to match the (taller) Efficiency
-            gauge beside it — the empty space under a short list was stretch,
-            not padding. Each card now sizes to its own content. */}
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
+        {/* SECTION 3 — Operations (table 70% + gauge 30%), equal card height */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] lg:items-stretch">
           {/* Overdue Loans — grows to fit its rows, scrolls only past ~6.
               Padding and hover match ChartCard so the dashboard reads as one
               system rather than this card being visibly different. */}
-          <div className="flex flex-col rounded-2xl border-[0.5px] border-slate-200/80 bg-white p-4 shadow-[0_1px_3px_rgba(17,24,39,.04)] transition-all duration-200 hover:shadow-[0_8px_28px_-14px_rgba(17,24,39,.18)] dark:border-white/[.08] dark:bg-surface">
+          <div className="flex h-full min-h-[380px] flex-col rounded-2xl border-[0.5px] border-slate-200/80 bg-white p-4 shadow-[0_1px_3px_rgba(17,24,39,.04)] transition-all duration-200 hover:shadow-[0_8px_28px_-14px_rgba(17,24,39,.18)] dark:border-white/[.08] dark:bg-surface sm:p-5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               {/* The badge counts the WHOLE book, not the 6 rows below it.
                   Previously it read `overdueView.length`, which is capped at 6,
@@ -1280,9 +1269,7 @@ export default function Dashboard() {
             </div>
 
             {overdueView.length === 0 ? (
-              // A clean book is good news, so this state is compact and calm —
-              // it no longer reserves 340px of blank card to say "nothing here".
-              <div className="grid place-items-center py-12 text-center">
+              <div className="flex flex-1 flex-col items-center justify-center py-8 text-center">
                 <div>
                   <div className="mx-auto mb-2.5 grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-500 ring-1 ring-emerald-100 dark:bg-emerald-500/15 dark:ring-emerald-500/20"><HandCoins size={22} /></div>
                   <p className="text-[13.5px] font-semibold text-ink">No overdue loans</p>
@@ -1290,13 +1277,8 @@ export default function Dashboard() {
                 </div>
               </div>
             ) : (
-              // max-h, not a fixed h: with one or two overdue loans a fixed
-              // 340px reserved the full box and left a large empty void under
-              // the rows — the "so much gap" this card was showing. It now
-              // grows to its content and only scrolls past ~6 rows.
-              // Borderless: the card already frames this content, and a third
-              // nested box (card > container > table) read as clutter.
-              <div className="overflow-x-auto overscroll-contain sm:max-h-[340px] sm:overflow-auto">
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div className="min-h-0 flex-1 overflow-x-auto overscroll-contain sm:overflow-auto">
                 {/* Column count is kept low so this card (7/10 of the content
                     width, ~700px at 1280) needs as little horizontal scroll as
                     possible: the loan id lives in the customer cell (they
@@ -1478,6 +1460,7 @@ export default function Dashboard() {
                   </tbody>
                 </table>
               </div>
+              </div>
             )}
             {/* Says plainly that the card is a preview, and how much is hidden.
                 (The old footer here was gated on `overdueView.length > 6`,
@@ -1498,10 +1481,12 @@ export default function Dashboard() {
           </div>
 
           {/* Collection Efficiency gauge */}
-          <div className="flex flex-col rounded-2xl border-[0.5px] border-slate-200/80 bg-white p-6 shadow-[0_1px_3px_rgba(17,24,39,.04)] dark:border-white/[.08] dark:bg-surface">
-            <h3 className="mb-2 text-[15px] font-bold tracking-tight text-ink">Collection Efficiency</h3>
-            <EfficiencyGauge pct={efficiencyView} />
-            <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 dark:bg-white/[.03]">
+          <div className="flex h-full min-h-[380px] flex-col rounded-2xl border-[0.5px] border-slate-200/80 bg-white p-4 shadow-[0_1px_3px_rgba(17,24,39,.04)] dark:border-white/[.08] dark:bg-surface sm:p-5">
+            <h3 className="mb-3 text-[15px] font-bold tracking-tight text-ink">Collection Efficiency</h3>
+            <div className="flex flex-1 flex-col items-center justify-center">
+              <EfficiencyGauge pct={efficiencyView} />
+            </div>
+            <div className="mt-auto grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 dark:bg-white/[.03]">
               <GaugeStat label="Interest" value={inrShort(periodProfit)} color="text-emerald-600 dark:text-emerald-400" />
               <GaugeStat label="Expenses" value={inrShort(periodExp)} color="text-red-500 dark:text-red-400" />
               {/* Profit is NET (interest − expenses); previously this repeated

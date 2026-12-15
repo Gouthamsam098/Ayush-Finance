@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { fmtDate, todayISO } from '@/lib/format';
 import { LiveClock } from '@/components/LiveClock';
@@ -60,13 +60,17 @@ interface PeriodFilterProps {
   onDateChange: (iso: string) => void;
   onRangeSelect: (key: PeriodRangeKey) => void;
   onReset: () => void;
+  /** When false, a compact calendar chip opens the same popup (for KPI filter bars). */
+  showClock?: boolean;
 }
 
 /**
  * Premium day/month period control — calendar icon lives inside LiveClock.
  * Popup uses a light, soft palette.
  */
-export function PeriodFilter({ mode, dateISO, rangeKey, onModeChange, onDateChange, onRangeSelect, onReset }: PeriodFilterProps) {
+export function PeriodFilter({
+  mode, dateISO, rangeKey, onModeChange, onDateChange, onRangeSelect, onReset, showClock = true,
+}: PeriodFilterProps) {
   const today = todayISO();
   const [ty, tm, td] = parseISO(today);
   const [sy, sm, sd] = parseISO(dateISO);
@@ -164,12 +168,37 @@ export function PeriodFilter({ mode, dateISO, rangeKey, onModeChange, onDateChan
 
   return (
     <div ref={containerRef} className="shrink-0">
-      <LiveClock
-        calendarOpen={open}
-        onCalendarClick={toggle}
-        periodHint={!isDefault ? label : undefined}
-        onResetPeriod={!isDefault ? onReset : undefined}
-      />
+      {showClock ? (
+        <LiveClock
+          calendarOpen={open}
+          onCalendarClick={toggle}
+          periodHint={!isDefault ? label : undefined}
+          onResetPeriod={!isDefault ? onReset : undefined}
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          className={cn(
+            'inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition-all',
+            'border-slate-200/80 bg-surface shadow-sm hover:border-primary/25 hover:bg-primary/[.03]',
+            'dark:border-white/[.1] dark:bg-white/[.04] dark:hover:bg-white/[.06]',
+            open && 'border-primary/30 bg-primary/[.05] ring-2 ring-primary/15',
+            !isDefault && 'border-primary/25',
+          )}
+        >
+          <span className="grid h-8 w-8 place-items-center rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-300">
+            <Calendar size={16} strokeWidth={2} />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[10px] font-bold uppercase tracking-[0.1em] text-muted">Custom</span>
+            <span className="block max-w-[9rem] truncate text-[13px] font-semibold text-ink">{label}</span>
+          </span>
+          <ChevronDown size={16} className={cn('shrink-0 text-muted transition-transform', open && 'rotate-180')} />
+        </button>
+      )}
 
       {open && createPortal(
         <AnimatePresence>
