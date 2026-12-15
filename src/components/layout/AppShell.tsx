@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
@@ -15,7 +15,7 @@ import BrandLogo, { BrandMark } from '@/components/BrandLogo';
 import { LoadErrorBanner } from '@/components/layout/LoadErrorBanner';
 import {
   LayoutDashboard, Users, FileText, HandCoins, Wallet, BarChart3, Landmark,
-  FolderOpen, Settings, ChevronsLeft, LogOut, Moon, Sun, Volume2, VolumeX,
+  FolderOpen, Settings, ChevronsLeft, LogOut, Moon, Sun, Volume2, VolumeX, ChevronUp,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -59,6 +59,8 @@ export function AppShell() {
   const [collapsed, setCollapsed] = useState(false);
   // Off-canvas drawer state for mobile/tablet (<lg). Desktop ignores this.
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -113,6 +115,25 @@ export function AppShell() {
     key === 'overdue' && overdueCount > 0 ? overdueCount
       : key === 'resets' && resetRequestCount > 0 ? resetRequestCount
         : null;
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const onPointer = (e: MouseEvent) => {
+      if (accountMenuRef.current?.contains(e.target as Node)) return;
+      setAccountMenuOpen(false);
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [accountMenuOpen]);
+
+  const closeAccountMenu = () => setAccountMenuOpen(false);
 
   return (
     <OpenSidebarCtx.Provider value={() => setMobileOpen(true)}>
@@ -293,71 +314,96 @@ export function AppShell() {
           </LayoutGroup>
         </nav>
 
-        {/* Footer — logged-in user + sound toggle + theme + logout */}
-        <div className="relative z-10 border-t border-slate-200/80 px-2 py-2 dark:border-white/[.07]">
-          <div className={cn(
-            'flex items-center gap-2 rounded-xl px-1.5 py-1.5',
-            collapsed && 'justify-center gap-0 px-1.5',
-          )}>
-            <div
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#6D4AFF] to-blue-600 text-[10px] font-semibold text-white shadow-xs"
-              title={displayName}
+        {/* Footer — one account control opens system links + preferences */}
+        <div className="relative z-20 border-t border-slate-200/80 px-2 py-2 dark:border-white/[.07]">
+          <div ref={accountMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setAccountMenuOpen((o) => !o)}
+              aria-expanded={accountMenuOpen}
+              aria-haspopup="menu"
+              aria-label="Account preferences"
+              className={cn(
+                'flex w-full items-center gap-2 rounded-xl border border-transparent px-1.5 py-1.5 text-left transition-colors',
+                'hover:border-slate-200/90 hover:bg-white/70 dark:hover:border-white/[.08] dark:hover:bg-white/[.05]',
+                accountMenuOpen && 'border-primary/25 bg-white/80 shadow-sm dark:bg-white/[.06]',
+                collapsed && 'justify-center px-1',
+              )}
             >
-              {initials}
-            </div>
-            {!collapsed && (
-              <div className="min-w-0 flex-1 overflow-hidden">
-                <div className="truncate text-[13px] font-semibold text-ink">{displayName}</div>
-                <div className="truncate text-[11px] text-muted">{roleLabel}</div>
+              <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#6D4AFF] to-blue-600 text-[10px] font-semibold text-white shadow-xs">
+                {initials}
               </div>
+              {!collapsed && (
+                <>
+                  <div className="min-w-0 flex-1 overflow-hidden">
+                    <div className="truncate text-[13px] font-semibold text-ink">{displayName}</div>
+                    <div className="truncate text-[11px] text-muted">{roleLabel}</div>
+                  </div>
+                  <ChevronUp
+                    size={16}
+                    className={cn('shrink-0 text-muted transition-transform', accountMenuOpen && 'rotate-180')}
+                    aria-hidden
+                  />
+                </>
+              )}
+            </button>
+
+            {accountMenuOpen && (
+              <motion.div
+                role="menu"
+                initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className={cn(
+                  'absolute z-50 overflow-hidden rounded-2xl border border-slate-200/90 bg-surface/95 p-1.5 shadow-[0_16px_40px_-12px_rgba(15,23,42,0.25)] backdrop-blur-xl dark:border-white/[.1] dark:bg-[#0f1424]/98',
+                  collapsed
+                    ? 'left-full bottom-0 ml-2 w-[min(240px,calc(100vw-5rem))]'
+                    : 'bottom-full left-0 right-0 mb-2',
+                )}
+              >
+                {collapsed && (
+                  <div className="border-b border-slate-200/80 px-3 py-2.5 dark:border-white/[.08]">
+                    <p className="truncate text-[13px] font-semibold text-ink">{displayName}</p>
+                    <p className="truncate text-[11px] text-muted">{roleLabel}</p>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={toggleSound}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-ink transition-colors hover:bg-slate-100/80 dark:hover:bg-white/[.06]"
+                >
+                  {soundEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
+                  {soundEnabled ? 'Tap sound on' : 'Tap sound off'}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={toggleTheme}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-ink transition-colors hover:bg-slate-100/80 dark:hover:bg-white/[.06]"
+                >
+                  {dark ? <Sun size={17} /> : <Moon size={17} />}
+                  {dark ? 'Light mode' : 'Dark mode'}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeAccountMenu();
+                    authApi.logout();
+                    dispatch(logout());
+                    navigate('/login');
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-50/90 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                >
+                  <LogOut size={17} />
+                  Logout
+                </button>
+              </motion.div>
             )}
           </div>
-          <button
-            type="button"
-            onClick={toggleSound}
-            title={soundEnabled ? 'Mute navigation tap sound' : 'Enable navigation tap sound'}
-            className={cn(
-              'group mt-1 flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-slate-500 transition-colors hover:bg-white/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[.05] dark:hover:text-slate-200',
-              collapsed && 'justify-center',
-            )}
-          >
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg">
-              {soundEnabled ? <Volume2 size={17} strokeWidth={1.75} /> : <VolumeX size={17} strokeWidth={1.75} />}
-            </span>
-            {!collapsed && <span className="text-[12.5px] font-medium">{soundEnabled ? 'Tap sound on' : 'Tap sound off'}</span>}
-          </button>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            title={collapsed ? (dark ? 'Light mode' : 'Dark mode') : undefined}
-            className={cn(
-              'group mt-px flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-slate-500 transition-colors hover:bg-white/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[.05] dark:hover:text-slate-200',
-              collapsed && 'justify-center',
-            )}
-          >
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg">
-              {dark ? <Sun size={17} strokeWidth={1.75} /> : <Moon size={17} strokeWidth={1.75} />}
-            </span>
-            {!collapsed && <span className="text-[12.5px] font-medium">{dark ? 'Light mode' : 'Dark mode'}</span>}
-          </button>
-          <button
-            type="button"
-            // Clearing Redux alone is NOT a logout: App.tsx restores the session
-            // on boot from tokenStore, so the stored JWT would sign the next
-            // person back in on a refresh (a real risk on a shared terminal).
-            // authApi.logout() discards the persisted token as well.
-            onClick={() => { authApi.logout(); dispatch(logout()); navigate('/login'); }}
-            title={collapsed ? 'Logout' : undefined}
-            className={cn(
-              'group mt-px flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-slate-500 transition-colors hover:bg-rose-50/90 hover:text-rose-600 dark:text-slate-400 dark:hover:bg-rose-500/10 dark:hover:text-rose-400',
-              collapsed && 'justify-center',
-            )}
-          >
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg">
-              <LogOut size={17} strokeWidth={1.75} />
-            </span>
-            {!collapsed && <span className="text-[12.5px] font-medium">Logout</span>}
-          </button>
         </div>
       </aside>
 
