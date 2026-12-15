@@ -46,7 +46,7 @@ type upiRow struct {
 type settingsResponse struct {
 	// LoanTypes maps loan type → its UPI ID and payee name (saved rows only).
 	LoanTypes map[string]upiRow `json:"loan_types"`
-	// Complete is true when every loan type has one — UPI pay is offered only then.
+	// Complete is true when every loan type has UPI configured (optional full coverage).
 	Complete bool `json:"complete"`
 }
 
@@ -118,9 +118,15 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, err)
 		return
 	}
-	in := make(map[domain.LoanType]domain.LoanTypeUPIInput, len(req.LoanTypes))
-	for t, row := range req.LoanTypes {
-		in[domain.LoanType(t)] = domain.LoanTypeUPIInput{PayeeVPA: row.PayeeVPA, PayeeName: row.PayeeName}
+	in := make(map[domain.LoanType]domain.LoanTypeUPIInput, len(domain.UPILoanTypes))
+	for _, t := range domain.UPILoanTypes {
+		key := string(t)
+		row, ok := req.LoanTypes[key]
+		if !ok {
+			in[t] = domain.LoanTypeUPIInput{}
+			continue
+		}
+		in[t] = domain.LoanTypeUPIInput{PayeeVPA: row.PayeeVPA, PayeeName: row.PayeeName}
 	}
 	rows, err := h.service.Save(r.Context(), in, &u.ID)
 	if err != nil {

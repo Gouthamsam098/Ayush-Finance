@@ -430,8 +430,8 @@ export default function Settings() {
 
           <SettingsCollapsibleSection
             id="loan-type-upi"
-            title="Customer portal · UPI IDs"
-            description="UPI ID and payee name per loan type for borrower payments."
+            title="Customer portal · payment details"
+            description="UPI and bank details per loan type for borrower & recovery payments."
             icon={<Smartphone size={20} strokeWidth={2.25} />}
             statusLabel={portalUpiReady ? 'Portal ready' : 'Incomplete'}
             statusTone={portalUpiReady ? 'success' : 'warn'}

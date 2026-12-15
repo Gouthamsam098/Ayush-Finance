@@ -23,6 +23,9 @@ backups/
 *.exe
 *.out
 
+# Docker build trust bundle (machine-specific; run `make docker-trust`)
+docker/build-ca-bundle.crt
+
 # Go
 /vendor/
 # Test/profile output from `go test -cover` / `-cpuprofile`.

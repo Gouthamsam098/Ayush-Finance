@@ -5,8 +5,11 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/toast';
 import { inr } from '@/lib/format';
 import {
-  detectUpiPlatform, openUpiApp, upiAmountString, type UpiApp, type UpiPayCredentials,
+  detectUpiPlatform, openUpiApp, upiAmountString, type UpiApp,
 } from '@/lib/upiPay';
+import type { LoanTypeUpiRow } from '@/lib/loanTypeUpi';
+import { LOAN_LABELS } from '@/mock/DataContext';
+import { LoanProductPayDetails } from '@/components/payments/LoanProductPayDetails';
 import { cn } from '@/lib/utils';
 import type { Loan } from '@/mock/DataContext';
 import type { PortalPayPurpose } from '@/features/customer-portal/loanPortalSummary';
@@ -25,10 +28,10 @@ interface Props {
   loan: Loan;
   amountRupees: number;
   purpose?: PortalPayPurpose;
-  upi: UpiPayCredentials;
+  payDetails: LoanTypeUpiRow;
 }
 
-export function PayWithUpiDialog({ open, onClose, loan, amountRupees, purpose = 'OUTSTANDING', upi }: Props) {
+export function PayWithUpiDialog({ open, onClose, loan, amountRupees, purpose = 'OUTSTANDING', payDetails }: Props) {
   const toast = useToast();
   const [focusApp, setFocusApp] = useState<'phonepe' | 'gpay' | null>(null);
   const [upiCopied, setUpiCopied] = useState(false);
@@ -47,7 +50,7 @@ export function PayWithUpiDialog({ open, onClose, loan, amountRupees, purpose = 
 
   const copyUpiId = async () => {
     try {
-      await navigator.clipboard.writeText(upi.payeeVpa);
+      await navigator.clipboard.writeText(payDetails.payeeVpa);
       setUpiCopied(true);
       toast('UPI ID copied', 'success');
       window.setTimeout(() => setUpiCopied(false), 2000);
@@ -68,7 +71,7 @@ export function PayWithUpiDialog({ open, onClose, loan, amountRupees, purpose = 
     cancelCheck();
     if (platform === 'desktop') { setHelp({ app, reason: 'desktop' }); return; }
     setHelp(null);
-    openUpiApp(app, { amountRupees, note, payeeVpa: upi.payeeVpa, payeeName: upi.payeeName });
+    openUpiApp(app, { amountRupees, note, payeeVpa: payDetails.payeeVpa, payeeName: payDetails.payeeName });
     // When the app opens, this page goes to the background. Still in front a
     // few seconds later means it did not open — offer the manual way to pay.
     let left = false;
@@ -136,7 +139,7 @@ export function PayWithUpiDialog({ open, onClose, loan, amountRupees, purpose = 
             </p>
             <div className="mt-4 inline-flex max-w-full items-center gap-1.5 rounded-full bg-black/20 py-2 pl-3.5 pr-2 text-[12px] font-medium text-white/90 ring-1 ring-white/15 backdrop-blur-sm">
               <Lock size={13} className="shrink-0 opacity-90" aria-hidden />
-              <span className="truncate font-mono">{upi.payeeVpa}</span>
+              <span className="truncate font-mono">{payDetails.payeeVpa}</span>
               <button
                 type="button"
                 onClick={() => void copyUpiId()}
@@ -238,7 +241,7 @@ export function PayWithUpiDialog({ open, onClose, loan, amountRupees, purpose = 
                   </p>
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     {[
-                      { label: 'UPI ID', shown: upi.payeeVpa, value: upi.payeeVpa },
+                      { label: 'UPI ID', shown: payDetails.payeeVpa, value: payDetails.payeeVpa },
                       { label: 'Amount', shown: `₹${upiAmountString(amountRupees)}`, value: upiAmountString(amountRupees) },
                     ].map((c) => (
                       <button key={c.label} type="button" onClick={() => void copy(c.label, c.value)}
@@ -259,9 +262,17 @@ export function PayWithUpiDialog({ open, onClose, loan, amountRupees, purpose = 
 
         <p className="rounded-2xl border border-slate-200/80 bg-gradient-to-r from-slate-50/90 via-surface to-primary/[.03] px-4 py-3.5 text-center text-[11.5px] leading-relaxed text-muted dark:border-white/[.08] dark:from-white/[.03]">
           <span className="font-semibold text-ink">₹{upiAmountString(amountRupees)}</span> will be sent to{' '}
-          <span className="font-semibold text-ink">{upi.payeeName}</span>.
+          <span className="font-semibold text-ink">{payDetails.payeeName}</span>.
           Your lender updates the ledger after payment is received.
         </p>
+
+        <LoanProductPayDetails
+          variant="inline"
+          loanTypeLabel={LOAN_LABELS[loan.type]}
+          details={payDetails}
+          amountLabel={inr(amountRupees)}
+          paymentRemark={loan.loanNumber}
+        />
       </div>
     </Dialog>
   );

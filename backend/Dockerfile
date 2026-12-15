@@ -1,6 +1,13 @@
+# syntax=docker/dockerfile:1.4
+# On TLS-intercepting networks, sync trust once: `make docker-trust` (copies the
+# host CA bundle into docker/build-ca-bundle.crt; file is gitignored).
+
 # ── Build stage ──────────────────────────────────────────────
 FROM golang:1.26-alpine AS build
 WORKDIR /src
+
+COPY docker/build-ca-bundle.crt /etc/ssl/certs/ca-certificates.crt
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
 # Cache modules first.
 COPY go.mod go.sum ./
@@ -17,6 +24,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o /out/server    ./cmd/server \
 # A supported Alpine branch (3.20 reached end of life in April 2026).
 FROM alpine:3.22
 WORKDIR /app
+
+COPY docker/build-ca-bundle.crt /etc/ssl/certs/ca-certificates.crt
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
 # CA certs for any outbound TLS; wget is used by the compose healthcheck;
 # tzdata so TZ=Asia/Kolkata resolves (the app works in IST calendar days);

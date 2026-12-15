@@ -1,7 +1,7 @@
 # Anush LMS Backend — developer tasks.
 # All configuration comes from .env; nothing here hardcodes secrets.
 
-.PHONY: help deps keys db-up db-down run build test vet seed-admin
+.PHONY: help deps keys db-up db-down docker-trust run build test vet seed-admin
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -13,8 +13,12 @@ deps: ## Download and tidy Go modules
 keys: ## Generate the RS256 JWT key pair into ./secrets
 	go run ./cmd/genkeys
 
-db-up: ## Start the local PostgreSQL container
-	docker compose up -d
+docker-trust: ## Copy host CA bundle for Docker builds (TLS-intercepting networks)
+	@mkdir -p docker
+	cp /etc/ssl/certs/ca-certificates.crt docker/build-ca-bundle.crt
+
+db-up: docker-trust ## Start Postgres + backend (builds images; run docker-trust if COPY fails)
+	docker compose up -d --build
 
 db-down: ## Stop the local PostgreSQL container
 	docker compose down

@@ -433,9 +433,10 @@ function PayBox({ model }: { model: StatementModel }) {
       <h3 className="mb-2.5 text-[11px] font-semibold" style={{ color: STMT.navy }}>How to pay</h3>
       <div className="grid grid-cols-[auto_1fr] gap-x-3.5 gap-y-1.5 text-[10px]">
         <span style={{ color: STMT.mute }}>UPI ID</span><b>{model.pay.upiId}</b>
+        <span style={{ color: STMT.mute }}>Bank</span><b>{model.pay.bankName}</b>
         <span style={{ color: STMT.mute }}>Account No.</span><b>{model.pay.accountNo}</b>
         <span style={{ color: STMT.mute }}>IFSC</span><b>{model.pay.ifsc}</b>
-        <span style={{ color: STMT.mute }}>Account Name</span><b>{model.pay.payeeName}</b>
+        <span style={{ color: STMT.mute }}>Account Name</span><b>{model.pay.accountName}</b>
       </div>
       <div className="mt-2.5 rounded-md px-2.5 py-2 text-[9px]" style={{ background: STMT.tealBg, color: '#0E5F59' }}>
         Mention <b>{model.loanNumber}</b> as the payment remark so your EMI is credited correctly.

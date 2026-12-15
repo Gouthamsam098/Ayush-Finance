@@ -1,39 +1,18 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { StatementModel, StatementScheduleRow } from './statementModel';
-import { STMT } from './statementTheme';
+import {
+  PDF_MARGIN as MARGIN,
+  STMT_RGB as C,
+  drawPdfBrandFooter,
+  drawPdfBrandHeader,
+  rs,
+} from './pdfLayout';
 import { fmtDate, inr } from '@/lib/format';
 
 const PAGE1_ROWS = 18;
-const MARGIN = 48;
 const PAGE_W = 595.28;
 const CONTENT_W = PAGE_W - MARGIN * 2;
-
-function hexRgb(hex: string): [number, number, number] {
-  const h = hex.replace('#', '');
-  return [
-    parseInt(h.slice(0, 2), 16),
-    parseInt(h.slice(2, 4), 16),
-    parseInt(h.slice(4, 6), 16),
-  ];
-}
-
-const C = {
-  navy: hexRgb(STMT.navy),
-  teal: hexRgb(STMT.teal),
-  tealBg: hexRgb(STMT.tealBg),
-  ink: hexRgb(STMT.ink),
-  mute: hexRgb(STMT.mute),
-  line: hexRgb(STMT.line),
-  soft: hexRgb(STMT.soft),
-  green: hexRgb(STMT.green),
-  greenBg: hexRgb(STMT.greenBg),
-  white: [255, 255, 255] as [number, number, number],
-};
-
-function rs(val: string): string {
-  return val.replace(/₹/g, 'Rs.');
-}
 
 function statusLabel(status: StatementScheduleRow['status']): string {
   if (status === 'paid' || status === 'settled') return status === 'settled' ? 'SETTLED' : 'PAID';
@@ -42,53 +21,18 @@ function statusLabel(status: StatementScheduleRow['status']): string {
 }
 
 function drawFooter(doc: jsPDF, model: StatementModel, page: number, total: number) {
-  const h = doc.internal.pageSize.getHeight();
-  doc.setDrawColor(...C.line);
-  doc.setLineWidth(0.5);
-  doc.line(MARGIN, h - 36, PAGE_W - MARGIN, h - 36);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(...C.mute);
-  doc.text(`${model.companyName} · Confidential`, MARGIN, h - 22);
-  doc.text(`${model.loanNumber} · Page ${page} of ${total}`, PAGE_W - MARGIN, h - 22, { align: 'right' });
+  drawPdfBrandFooter(doc, model.loanNumber, `${model.loanNumber} · Page ${page} of ${total}`);
 }
 
 function drawHeader(doc: jsPDF, y: number, model: StatementModel, compact?: boolean): number {
-  const letter = model.companyName.trim().charAt(0).toUpperCase() || 'A';
-  doc.setFillColor(...C.navy);
-  doc.roundedRect(MARGIN, y, 28, 28, 5, 5, 'F');
-  doc.setFillColor(...C.teal);
-  doc.circle(MARGIN + 22, y + 22, 4, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.setTextColor(...C.white);
-  doc.text(letter, MARGIN + 14, y + 18, { align: 'center' });
-
-  doc.setTextColor(...C.navy);
-  doc.setFontSize(11);
-  doc.text(model.companyName, MARGIN + 36, y + 12);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(...C.mute);
-  const sub = compact ? `${model.borrower} · ${model.loanNumber}` : model.companySubtitle;
-  doc.text(sub, MARGIN + 36, y + 22, { maxWidth: 240 });
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.setTextColor(...C.navy);
-  doc.text(model.documentTitle, PAGE_W - MARGIN, y + 12, { align: 'right' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(...C.mute);
-  const docSub = compact
-    ? 'Repayment schedule (continued)'
-    : `${model.loanTypeLabel} · Generated ${model.generatedAt}`;
-  doc.text(docSub, PAGE_W - MARGIN, y + 22, { align: 'right', maxWidth: 200 });
-
-  doc.setDrawColor(...C.navy);
-  doc.setLineWidth(1.2);
-  doc.line(MARGIN, y + 36, PAGE_W - MARGIN, y + 36);
-  return y + 44;
+  return drawPdfBrandHeader(doc, y, {
+    documentTitle: model.documentTitle,
+    documentMeta: compact
+      ? 'Repayment schedule (continued)'
+      : `${model.loanTypeLabel} · Generated ${model.generatedAt}`,
+    companyMeta: compact ? `${model.borrower} · ${model.loanNumber}` : model.companySubtitle,
+    compact,
+  });
 }
 
 function kvBlock(
@@ -318,9 +262,10 @@ export function buildStatementPDF(model: StatementModel): jsPDF {
   doc.setTextColor(...C.mute);
   const payLines: [string, string][] = [
     ['UPI ID', model.pay.upiId],
+    ['Bank', model.pay.bankName],
     ['Account No.', model.pay.accountNo],
     ['IFSC', model.pay.ifsc],
-    ['Account Name', model.pay.payeeName],
+    ['Account Name', model.pay.accountName],
   ];
   payLines.forEach(([k, v], i) => {
     const py = y + 28 + i * 12;

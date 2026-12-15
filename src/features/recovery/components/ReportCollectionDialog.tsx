@@ -11,9 +11,9 @@ import { cn } from '@/lib/utils';
 import {
   LOAN_TYPE_UPI_CHANGED, isLoanTypeUpiSettled, readLoanTypeUpiMap, refreshLoanTypeUpi,
 } from '@/lib/loanTypeUpiStore';
-import { upiForLoanType, isLoanTypeUpiComplete } from '@/lib/loanTypeUpi';
-import { HandCoins, Copy, Check, Lock, Smartphone, ImagePlus, Upload, X } from 'lucide-react';
-import { useToast } from '@/components/ui/toast';
+import { upiForLoanType } from '@/lib/loanTypeUpi';
+import { LoanProductPayDetails } from '@/components/payments/LoanProductPayDetails';
+import { HandCoins, Smartphone, ImagePlus, Upload, X } from 'lucide-react';
 import {
   PAYMENT_PROOF_ACCEPT,
   PAYMENT_PROOF_MAX_BYTES,
@@ -60,14 +60,12 @@ export function ReportCollectionDialog({
   initial,
   onSubmit,
 }: Props) {
-  const toast = useToast();
   const [amount, setAmount] = useState(dueHint > 0 ? String(dueHint) : '');
   const [mode, setMode] = useState<PayMode>('CASH');
   const [date, setDate] = useState(todayISO());
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const proofInputRef = useRef<HTMLInputElement>(null);
   const [proofFile, setProofFile] = useState<PaymentProofFile | null>(null);
   const [proofLabel, setProofLabel] = useState<string | null>(null);
@@ -83,11 +81,7 @@ export function ReportCollectionDialog({
     if (open) void refreshLoanTypeUpi();
   }, [open]);
 
-  const loanTypeUpi = useMemo(() => {
-    const map = readLoanTypeUpiMap();
-    if (!isLoanTypeUpiComplete(map)) return null;
-    return upiForLoanType(map, loan.type);
-  }, [loan.type, open, upiTick]);
+  const loanTypeUpi = useMemo(() => upiForLoanType(readLoanTypeUpiMap(), loan.type), [loan.type, open, upiTick]);
   const upiLoading = useMemo(() => !isLoanTypeUpiSettled(), [open, upiTick]);
 
   useEffect(() => {
@@ -104,7 +98,6 @@ export function ReportCollectionDialog({
       setNote('');
     }
     setError(null);
-    setCopied(false);
     setProofFile(null);
     setProofLabel(null);
     if (proofInputRef.current) proofInputRef.current.value = '';
@@ -140,24 +133,12 @@ export function ReportCollectionDialog({
     reader.readAsDataURL(file);
   };
 
-  const copyUpi = async () => {
-    if (!loanTypeUpi) return;
-    try {
-      await navigator.clipboard.writeText(loanTypeUpi.payeeVpa);
-      setCopied(true);
-      toast('UPI ID copied', 'success');
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast('Could not copy UPI ID', 'error');
-    }
-  };
-
   const save = async () => {
     const n = Number(amount);
     if (!n || n <= 0) { setError('Enter a valid amount'); return; }
     if (mode === 'UPI') {
       if (!loanTypeUpi) {
-        setError('UPI is not configured for this loan type. Ask admin to complete Settings → Customer portal · UPI IDs.');
+        setError(`Payment details are not configured for ${LOAN_LABELS[loan.type]}. Ask admin to complete Settings → Customer portal · payment details.`);
         return;
       }
       if (variant === 'create' && !proofFile) {
@@ -223,78 +204,39 @@ export function ReportCollectionDialog({
           </div>
         </div>
 
+        {upiPending && !loanTypeUpi && (
+          <p className="flex items-center gap-2 text-[12px] text-muted">
+            <Smartphone size={16} className="shrink-0 animate-pulse" aria-hidden />
+            Loading payment details for {LOAN_LABELS[loan.type]}…
+          </p>
+        )}
+        {loanTypeUpi ? (
+          <LoanProductPayDetails
+            variant="recovery"
+            loanTypeLabel={LOAN_LABELS[loan.type]}
+            details={loanTypeUpi}
+            amountLabel={inr(Number(amount) || 0)}
+            paymentRemark={loan.loanNumber}
+          />
+        ) : !upiLoading ? (
+          <p className="rounded-xl border border-warning/35 bg-warning/[.06] px-4 py-3 text-[12px] leading-relaxed text-ink">
+            Payment details for <strong>{LOAN_LABELS[loan.type]}</strong> are missing. Ask admin to complete
+            Settings → Customer portal · payment details (UPI + bank) before recording UPI collections.
+          </p>
+        ) : null}
+
         <AnimatePresence mode="wait">
-          {mode === 'UPI' && (
-            <motion.div
-              key="upi-panel"
-              initial={{ opacity: 0, y: 8 }}
+          {mode === 'UPI' && loanTypeUpi && (
+            <motion.p
+              key="upi-hint"
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2 }}
-              className={cn(
-                'overflow-hidden rounded-2xl border shadow-soft',
-                upiReady
-                  ? 'border-violet-300/50 bg-gradient-to-br from-[#5f259f]/12 via-surface to-violet-500/[.06] dark:border-violet-500/25'
-                  : 'border-warning/40 bg-warning/[.06]',
-              )}
+              exit={{ opacity: 0 }}
+              className="text-[12px] leading-relaxed text-muted"
             >
-              {upiPending ? (
-                <p className="flex items-center gap-2 p-4 text-[12px] text-muted">
-                  <Smartphone size={16} className="shrink-0 animate-pulse" aria-hidden />
-                  Loading the UPI ID for {LOAN_LABELS[loan.type]}…
-                </p>
-              ) : upiBlocked ? (
-                <div className="flex gap-3 p-4">
-                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-warning/15 text-warning">
-                    <Smartphone size={20} />
-                  </span>
-                  <div>
-                    <p className="font-display text-[14px] font-bold text-ink">UPI not configured</p>
-                    <p className="mt-1 text-[12px] leading-relaxed text-muted">
-                      Admin must set a valid UPI ID and payee name for <strong>{LOAN_LABELS[loan.type]}</strong> under Settings → Customer portal · UPI IDs before you can submit a UPI collection.
-                    </p>
-                  </div>
-                </div>
-              ) : loanTypeUpi && (
-                <div className="p-4 sm:p-5">
-                  <div className="flex items-start gap-3">
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#5f259f]/15 text-[#5f259f] dark:text-violet-300">
-                      <Smartphone size={20} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Collect via UPI</p>
-                      <p className="mt-0.5 font-display text-[14px] font-bold text-ink">
-                        {LOAN_LABELS[loan.type]}
-                      </p>
-                      <p className="mt-1 text-[12px] text-muted">
-                        Customer pays to this ID. Admin approves the amount in Recovery queue; attach the screenshot below for verification.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="mt-4 rounded-xl bg-gradient-to-r from-[#5f259f] to-violet-600 px-4 py-4 text-white shadow-[0_12px_28px_-14px_rgba(95,37,159,.55)]">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-white/75">Amount to collect</p>
-                    <p className="mt-1 font-display text-2xl font-bold tabular-nums">{inr(Number(amount) || 0)}</p>
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-black/20 py-1.5 pl-3 pr-1.5 text-[12px] font-medium ring-1 ring-white/15">
-                        <Lock size={12} className="shrink-0 opacity-90" aria-hidden />
-                        <span className="truncate font-mono">{loanTypeUpi.payeeVpa}</span>
-                        <button
-                          type="button"
-                          onClick={() => void copyUpi()}
-                          className="grid h-7 w-7 shrink-0 place-items-center rounded-full transition-colors hover:bg-white/15"
-                          aria-label="Copy UPI ID"
-                        >
-                          {copied ? <Check size={14} /> : <Copy size={14} />}
-                        </button>
-                      </span>
-                    </div>
-                    <p className="mt-2 text-[11px] text-white/80">
-                      Payee: <span className="font-semibold text-white">{loanTypeUpi.payeeName}</span>
-                    </p>
-                  </div>
-                </div>
-              )}
-            </motion.div>
+              For UPI mode, the customer must pay to the <strong className="text-ink">{LOAN_LABELS[loan.type]}</strong> UPI ID
+              above. Attach their payment screenshot below.
+            </motion.p>
           )}
         </AnimatePresence>
 
