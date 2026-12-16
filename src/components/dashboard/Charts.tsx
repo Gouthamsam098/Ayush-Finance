@@ -83,7 +83,18 @@ function EmptyChart({ label, height = 300 }: { label: string; height?: number })
 
 // ── KPI card (Section 1) ──
 export interface KpiTrend { value: string; positive: boolean }
-export function KpiCard({ icon: Icon, tint, iconColor, label, value, hint, hintTitle, trend, onClick, actionLabel }: {
+export function KpiCardSkeleton() {
+  return (
+    <div className="rounded-2xl border-[0.5px] border-slate-200/80 bg-white p-4 shadow-[0_1px_3px_rgba(17,24,39,.04)] dark:border-white/[.08] dark:bg-surface">
+      <div className="h-10 w-10 animate-pulse rounded-xl bg-slate-100 dark:bg-white/[.07]" />
+      <div className="mt-3 h-3 w-20 animate-pulse rounded bg-slate-100 dark:bg-white/[.07]" />
+      <div className="mt-2 h-7 w-28 animate-pulse rounded-lg bg-slate-100 dark:bg-white/[.07]" />
+      <div className="mt-2 h-2.5 w-24 animate-pulse rounded bg-slate-100 dark:bg-white/[.07]" />
+    </div>
+  );
+}
+
+export function KpiCard({ icon: Icon, tint, iconColor, label, value, hint, hintTitle, trend, onClick, actionLabel, loading }: {
   icon: LucideIcon; tint: string; iconColor: string; label: string; value: string; hint?: string;
   /** Hover text for the hint when it is a shortened form; defaults to the hint. */
   hintTitle?: string;
@@ -94,7 +105,10 @@ export function KpiCard({ icon: Icon, tint, iconColor, label, value, hint, hintT
   onClick?: () => void;
   /** Accessible name for the drill-down (e.g. "View active loans"). */
   actionLabel?: string;
+  /** Show a shimmer skeleton while data is loading instead of ₹0. */
+  loading?: boolean;
 }) {
+  if (loading) return <KpiCardSkeleton />;
   const Tag = onClick ? 'button' : 'div';
   return (
     <Tag

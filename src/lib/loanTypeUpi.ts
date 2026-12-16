@@ -107,12 +107,17 @@ export type LoanTypeUpiFieldErrors = Partial<
 >;
 
 function validateRow(row: LoanTypeUpiRow | undefined) {
+  const r = row ?? emptyLoanTypeUpiRow();
+  // Bank fields are optional display extras stored in localStorage.
+  // Validate them only when the user has started filling them in
+  // (at least one bank field non-empty) so a VPA-only row is fully valid.
+  const anyBank = !!(r.bankName.trim() || r.accountNo.trim() || r.ifsc.trim());
   return {
-    payeeVpa: validateUpiVpa(row?.payeeVpa ?? ''),
-    payeeName: validatePayeeName(row?.payeeName ?? ''),
-    bankName: validateBankName(row?.bankName ?? ''),
-    accountNo: validateAccountNo(row?.accountNo ?? ''),
-    ifsc: validateIfsc(row?.ifsc ?? ''),
+    payeeVpa: validateUpiVpa(r.payeeVpa),
+    payeeName: validatePayeeName(r.payeeName),
+    bankName: anyBank ? validateBankName(r.bankName) : null,
+    accountNo: anyBank ? validateAccountNo(r.accountNo) : null,
+    ifsc: anyBank ? validateIfsc(r.ifsc) : null,
   };
 }
 
@@ -151,7 +156,9 @@ export function validateLoanTypeUpiMap(map: LoanTypeUpiMap): LoanTypeUpiFieldErr
 export function isLoanTypeUpiRowComplete(row: LoanTypeUpiRow): boolean {
   if (isLoanTypeUpiRowEmpty(row)) return false;
   const e = validateRow(row);
-  return !e.payeeVpa && !e.payeeName && !e.bankName && !e.accountNo && !e.ifsc;
+  // Bank fields (bankName/accountNo/ifsc) are optional display-only extras stored
+  // in localStorage. Only the server-side fields (VPA + payee name) gate availability.
+  return !e.payeeVpa && !e.payeeName;
 }
 
 export function configuredLoanTypeUpiCount(map: LoanTypeUpiMap): number {

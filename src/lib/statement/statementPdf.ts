@@ -262,9 +262,9 @@ export function buildStatementPDF(model: StatementModel): jsPDF {
   doc.setTextColor(...C.mute);
   const payLines: [string, string][] = [
     ['UPI ID', model.pay.upiId],
-    ['Bank', model.pay.bankName],
-    ['Account No.', model.pay.accountNo],
-    ['IFSC', model.pay.ifsc],
+    ...(model.pay.bankName ? [['Bank', model.pay.bankName]] as [string, string][] : []),
+    ...(model.pay.accountNo ? [['Account No.', model.pay.accountNo]] as [string, string][] : []),
+    ...(model.pay.ifsc ? [['IFSC', model.pay.ifsc]] as [string, string][] : []),
     ['Account Name', model.pay.accountName],
   ];
   payLines.forEach(([k, v], i) => {
