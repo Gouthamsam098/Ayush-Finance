@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { useMemo, useState, type ComponentProps } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import {
@@ -144,27 +144,6 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const openSidebar = useOpenSidebar();
   const { canView } = usePermissions();
-
-  // Show skeleton cards while the first data fetch is in flight.
-  // Once we see any loans or collections the data is ready; a true-zero
-  // portfolio (new account) becomes ready after one render cycle so the
-  // user does not stare at skeletons forever.
-  const [dataReady, setDataReady] = useState(false);
-  const readyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (dataReady) return;
-    if (d.loans.length > 0 || d.collections.length > 0) {
-      setDataReady(true);
-    } else {
-      // Fallback: mark ready after 1.5 s so an empty account still loads.
-      if (!readyTimerRef.current) {
-        readyTimerRef.current = setTimeout(() => setDataReady(true), 1500);
-      }
-    }
-    return () => {
-      if (readyTimerRef.current) { clearTimeout(readyTimerRef.current); readyTimerRef.current = null; }
-    };
-  }, [d.loans.length, d.collections.length, dataReady]);
 
   const [overdueQuery, setOverdueQuery] = useState('');
   // The search field is collapsed to its icon until asked for. The card header
@@ -1227,7 +1206,7 @@ export default function Dashboard() {
         <section aria-labelledby="kpi-position-title" className="space-y-2.5">
           <h2 id="kpi-position-title" className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted">Your money today</h2>
           <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-5 xl:gap-3 [&>*]:min-w-0">
-            {positionKpis.map((k) => <KpiCard key={k.label} {...k} loading={!dataReady} />)}
+            {positionKpis.map((k) => <KpiCard key={k.label} {...k} />)}
           </div>
         </section>
         <section aria-labelledby="kpi-period-title" className="space-y-3">
@@ -1246,7 +1225,7 @@ export default function Dashboard() {
             onLoanTypeChange={setPeriodLoanType}
           />
           <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4 xl:gap-3 [&>*]:min-w-0">
-            {periodKpis.map((k) => <KpiCard key={k.label} {...k} loading={!dataReady} />)}
+            {periodKpis.map((k) => <KpiCard key={k.label} {...k} />)}
           </div>
         </section>
 
